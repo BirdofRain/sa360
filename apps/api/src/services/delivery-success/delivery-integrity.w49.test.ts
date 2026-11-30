@@ -272,17 +272,17 @@ test("cross-tenant isolation: another tenant's run or outbox cannot satisfy this
 
 test("duplicate retry: a second Sheets job for the same event cannot append again", () => {
   const written = [
-    { idempotencyKey: `lead:${CLIENT}:${EVENT}`, status: "succeeded", rowsWritten: 1, appendStartedAt: new Date() },
+    { id: "job_written", idempotencyKey: `lead:${CLIENT}:${EVENT}`, status: "succeeded", rowsWritten: 1, appendStartedAt: new Date() },
   ];
   assert.equal(sheetsEventWriteDisposition(written, `campaign:${CLIENT}:${EVENT}`), "already_written");
 
   const crashWindow = [
-    { idempotencyKey: `lead:${CLIENT}:${EVENT}`, status: "uncertain", rowsWritten: 0, appendStartedAt: new Date() },
+    { id: "job_uncertain", idempotencyKey: `lead:${CLIENT}:${EVENT}`, status: "uncertain", rowsWritten: 0, appendStartedAt: new Date() },
   ];
   assert.equal(sheetsEventWriteDisposition(crashWindow, `campaign:${CLIENT}:${EVENT}`), "hold");
 
   const neverSent = [
-    { idempotencyKey: `lead:${CLIENT}:${EVENT}`, status: "failed", rowsWritten: 0, appendStartedAt: null },
+    { id: "job_never_sent", idempotencyKey: `lead:${CLIENT}:${EVENT}`, status: "failed", rowsWritten: 0, appendStartedAt: null },
   ];
   assert.equal(sheetsEventWriteDisposition(neverSent, `campaign:${CLIENT}:${EVENT}`), "clear");
 });

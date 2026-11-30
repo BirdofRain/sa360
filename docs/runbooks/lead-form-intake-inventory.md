@@ -4,10 +4,15 @@ Audit date: 2026-11-30. Scope: inbound lead form integration and normalization
 (the Ingestion lane). Aged eligibility, outbound delivery mapping, and delivery
 verdicts are owned elsewhere and are only referenced here.
 
-Everything below was read from this repository. No external LeadCapture, Meta,
-GHL, or Zapier configuration was inspected or changed, so every statement about
-a provider-side setting is marked as unverified and needs operator confirmation
-before launch.
+Sections 1 to 8 were read from this repository. Section 9 adds a read-only
+inspection of the live LeadCapture.io account, performed through its read APIs
+on 2026-11-30. Nothing external was changed: no integration was created,
+edited, activated, or deactivated, and no lead was submitted. Credentials and
+consumer PII are deliberately absent; funnel and integration identifiers are
+included because they are needed to act on the checklist.
+
+Production SA360 state — which environment variables are set, and which leads
+have actually arrived — was not read and is marked UNKNOWN where it matters.
 
 ## 1. Inbound entry point inventory
 
@@ -118,8 +123,7 @@ retry:
 | Identity | Behavior |
 | --- | --- |
 | Provider `lead_id` / `ref_id` | Replays for as long as the row exists |
-| Synthesized `gen-<hash>` | Replays only within the retry window |
-| Synthesized, window elapsed | Records a distinct lead, as before |
+| Synthesized `gen-<hash>` | Never collapsed; records a distinct lead, as before |
 | Existing row never normalized | Finishes in place, keeping its first receipt |
 
 A replay re-runs nothing: no normalization, routing, enrichment, inventory, or
@@ -127,31 +131,40 @@ delivery scheduling. It answers 200 with `duplicate: true` and a
 `replayReason`, and the webhook request log stores `idempotent_replay` so a
 retry is never counted as a fresh match.
 
-The window exists because the synthesized id is a content hash over route key,
-phone, email, and `submitted_at`. When legacy supplies only a date, two genuine
-submissions by one consumer on one funnel on one day hash identically, so an
-unbounded match would discard a real lead.
+Only a provider-issued id is collapsed. The provider resends the original
+payload on retry and on a manual resend, and its own documentation asks the
+receiver to deduplicate on `lead_id`, so that match is exact.
+
+A synthesized id is never collapsed. It hashes route key, phone, email, and
+`submitted_at`, and legacy `submitted_at` can be day-precision, so two genuine
+submissions by one consumer on one funnel on one day hash identically. No time
+window separates those cases: the provider retries across roughly two and a
+half hours (immediate, 1m, 5m, 30m, 2h) and a manual resend has no deadline, so
+any window wide enough to cover a retry is also wide enough to swallow a real
+second submission. A route whose forms send no provider id therefore keeps its
+pre-guard behavior, and the fix for it is to configure the id at the provider.
+Both halves are asserted in
+`leadcapture-legacy-replay-delivery-intent.integration.test.ts`.
 
 ### Configuration
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD` | off | Set `true`, `on`, `1`, or `yes` to enable the guard. Any other value leaves it off |
-| `SA360_LEADCAPTURE_LEGACY_REPLAY_WINDOW_SECONDS` | `900` | Window for synthesized identities; an unusable value logs and keeps the default |
 
 The guard is off until it is set, so merging changes no intake behavior in any
-environment. Enable it one environment at a time, starting with isolated
-staging. Only the four opt-in values turn it on, so a typo leaves intake on its
-current behavior instead of silently enabling a new one. Both variables are read
-per request, so a change takes effect once the environment is updated and the
-process restarts.
+environment. Only the four opt-in values turn it on, so a typo leaves intake on
+its current behavior instead of silently enabling a new one. The variable is
+read per request, so a change takes effect once the environment is updated and
+the process restarts.
 
-Enable it per route only where the forms send `lead_id` or `ref_id`. On a route
-whose forms send neither, identity is a content hash, and two genuine
-submissions sharing route key, phone, email, and submitted_at are not
-distinguishable from a retry inside the window; the second is discarded. That
-case is asserted in
-`leadcapture-legacy-replay-delivery-intent.integration.test.ts`.
+The flag is process-wide on the single `sa360-api` component, so there is no
+per-route scope today: setting it covers every legacy route in that
+environment. That is safe for the collapse rule above, which only acts on a
+provider id. If a future rollout needs one route at a time, the smallest change
+is a CSV route-key allowlist alongside the existing
+`SA360_LEADCAPTURE_NEXTGEN_LEGACY_PAUSE_CAMPAIGN_IDS` check in
+`processLeadCaptureIoWebhookIntake`.
 
 ## 5. Unmatched and ambiguous routing
 
@@ -181,14 +194,13 @@ confirmation against the live provider console before launch.
 4. **Decide `date` handling per form.** If a form's `date` field is a birthday,
    add that funnel to `SCOPED_INCOMING_FIELD_BINDINGS`. Until then the value
    stays an ordinary attribute and is preserved, not reinterpreted.
-5. **Confirm whether each form supplies a stable `lead_id` or `ref_id`.** A form
-   that supplies neither relies on the bounded window for retry protection.
-   Prefer enabling a provider id. Record the answer per form before launch; this
-   is the single highest-value setup item for retry safety.
-6. **Confirm the retry policy of each provider** so the window covers it. Any
-   provider whose backoff can exceed 15 minutes needs a larger
-   `SA360_LEADCAPTURE_LEGACY_REPLAY_WINDOW_SECONDS`.
-7. **Leave delivery flags alone** until the canary below is signed off.
+5. **Confirm each form supplies a stable `lead_id` or `ref_id`.** This is the
+   only retry protection available, so a form that supplies neither has none.
+   LeadCapture.io sends `lead_id` on every payload by default; confirm it is
+   mapped into SA360's integration rather than assumed. Record the answer per
+   form before launch; this is the single highest-value setup item for retry
+   safety.
+6. **Leave delivery flags alone** until the canary below is signed off.
 
 ## 7. Controlled end-to-end canary plan
 
@@ -213,10 +225,9 @@ form submission.
    event; expect one routing decision per concurrent attempt, which is the
    known redundant-work cost rather than a second lead.
 3. **Staging synthesized identity.** Repeat step 2 with `lead_id` and `ref_id`
-   omitted. Expect the same single-row outcome and
-   `replayReason: generated_fingerprint_within_window`. Then set
-   `SA360_LEADCAPTURE_LEGACY_REPLAY_WINDOW_SECONDS=0`, repeat, and confirm two
-   leads, which proves a genuine resubmission is still accepted.
+   omitted. Expect two leads, not one: a synthesized identity is never
+   collapsed, which is what keeps a genuine same-day resubmission from being
+   discarded. Confirm `duplicate` is absent from the second response.
 4. **One real form submission, delivery still off.** Requires approval. Submit
    one lead from one low-volume form, then ask the provider to resend the same
    delivery. Confirm one lead, one routing decision, an unchanged `receivedAt`,
@@ -232,9 +243,10 @@ inserting one event per request, where a provider id is still held at
 
 ## 8. Where retries are visible, and what stops appearing
 
-Enabling the guard moves a retry out of the lead table and into the request log,
-so two operator numbers change together. Both are served by
-`GET /admin/v1/delivery-diagnostics/summary`.
+Enabling the guard moves a provider-id retry out of the lead table and into the
+request log, so two operator numbers change together. Both are served by
+`GET /admin/v1/delivery-diagnostics/summary`. A form with no provider id changes
+neither number, because nothing about its handling changes.
 
 | Surface | Reads | Effect once enabled |
 | --- | --- | --- |
@@ -265,3 +277,165 @@ LeadConduit terminal replay, and Meta canonical claim return the existing event
 without a second `receivedAt`, and that the list has no retry flag; legacy
 LeadCapture becomes the fourth such lane. Operators who want a retry queue need
 that flag, which is Admin C.O.C. work.
+
+## 9. Active form readiness (read-only provider inspection, 2026-11-30)
+
+The provider account holds seven funnels with status `active`; one is an
+internal template with no lead traffic and is excluded. A funnel marked `draft`
+in the provider console is not necessarily idle, but only `active` funnels are
+in scope here.
+
+**The headline finding: no active form posts to the legacy intake route.** Every
+SA360 integration found on an active funnel targets
+`POST /sources/leadcapture/nextgen/lead-created` with the NextGen key header.
+The legacy lane, and therefore the replay guard in section 4, currently protects
+no live traffic.
+
+**The second finding: three of the six active forms do not reach SA360 at all.**
+That is the gap to close for intake readiness, and it is independent of replay
+handling.
+
+### 9.1 Readiness matrix
+
+| Form (funnel id) | Leads to date | Lane | SA360 integration | Submission id | Id stable on retry | Mapping gaps | Confirmed source association | Routing readiness | Other destinations |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| James Torrey, Age + OTP (`97c24cee`) | 702 | NextGen | present, active | `lead_id` | yes | `campaign` not `campaign_id`; `age` with no `date_of_birth`; unlabeled `buttons` | no | UNKNOWN, needs rule check | GHL (LeadConnector) |
+| Tori Haskell (`96b80928`) | 1593 | NextGen | present, active | `lead_id` | yes | unlabeled `buttons` | yes, in `source-field-alias.registry.ts` | UNKNOWN, needs rule check | GHL (LeadConnector) |
+| Self Employed Health, Zach Busch (`168f00d0`) | 2206 | NextGen | present, active | `lead_id` | yes | `zippostal` is not a recognized zip alias; `annual_income`, `current_premium`, `keep_current_doctor`, `coverage_options_for` unmapped; unlabeled `buttons`, `buttons_copy` | no | UNKNOWN, needs rule check | Make.com webhook |
+| Austin Wolfe (`7f8863aa`) | 680 | none | **absent** | n/a until configured | n/a | not assessable until configured | no | blocked | GHL (LeadConnector) |
+| NEW VET TEMPLATE, Rob Arden (`ccce1a2a`) | 78 | NextGen | present, **inactive** | `lead_id` | yes | `age_band`, `coverage_topic`, `lead_source`, `utm_*` unmapped; `age` with no `date_of_birth` | no, and the registry's `ROB_ARDEN` entry names a different funnel | blocked | GHL (LeadConnector), plus an inactive LeadConnector integration |
+| NEW VET TEMPLATE, Madison Pimentel (`f50a91d3`) | 74 | NextGen | present, **inactive** | `lead_id` | yes | same as Rob Arden | no | blocked | GHL (LeadConnector), plus an inactive LeadConnector integration |
+
+Mapping gaps were measured by running each form's actual webhook key set
+through `resolveIncomingPayloadFields`, not by reading the alias table. Every
+form resolved `first_name`, `last_name`, `email`, `phone`, and `state`, and no
+form produced an alias conflict. `state_of_residence` on the NEW VET template is
+a recognized alias and is fine. `campaign_id`, `adset_id`, `ad_id`, and the
+`utm_*` keys are transport and attribution keys rather than consumer
+attributes, so their absence from the attribute set is expected; `campaign` on
+the James Torrey form is not a recognized spelling of any of them.
+
+Unmapped keys are not silently dropped: they are preserved in
+`unmappedSourceFieldsJson` and raise the enrichment status to
+`mapping_required` or add a delivery warning, per section 3. They are listed
+here because an unlabeled question reaches a buyer as an unlabeled question.
+
+### 9.2 Submission identifier
+
+Every SA360 integration on every active funnel declares
+`systemFieldNames.leadId = "lead_id"`. The provider documents `lead_id` as a
+UUID present on every webhook payload, states that an automatic retry and a
+manual resend send the same payload, and explicitly recommends deduplicating on
+`lead_id`. That is a provider-issued identifier for every applicable form, so no
+heuristic is needed anywhere.
+
+Two provider features would weaken that and are **off on all three
+SA360-connected funnels**, confirmed by reading their settings:
+
+- **Partial lead capture.** When on, an abandoned form is delivered first and
+  the completed submission is delivered later under the same `lead_id`. SA360
+  handles that correctly today — `mergeLeadCaptureReplayNormalizationInput`
+  keeps the original identity and authoritative `submitted_at` while letting the
+  later payload add questionnaire and proof data — but it must be turned on
+  deliberately, not discovered.
+- **Duplicate Lead Check.** Its `skip_delivery` action would drop a submission
+  at the provider before SA360 ever sees it, on an email or phone match within
+  30 days. That is the same lead-loss shape R01 rejected, decided one layer
+  earlier and invisible to SA360. Leave it off, or leave it on `flag`.
+
+### 9.3 Missing configuration checklist
+
+Operator actions. None was performed. Items 1 to 3 are what stop leads from
+reaching SA360 today.
+
+1. **Austin Wolfe (`7f8863aa`) has no SA360 integration.** 680 leads have been
+   collected and none can have reached SA360 from this funnel. Create the
+   integration (9.4).
+2. **Rob Arden (`ccce1a2a`) SA360 integration is inactive.** Configured but
+   switched off. Activate it (9.4, step 6).
+3. **Madison Pimentel (`f50a91d3`) SA360 integration is inactive.** Same.
+4. **Confirm `SA360_LEADCAPTURE_NEXTGEN_WEBHOOK_SECRET` is set** on the
+   `sa360-api` component and matches the key configured in each integration's
+   header. A mismatch answers 401; an unset secret answers 503
+   `integration_not_configured`. Both are visible in the webhook request log.
+5. **Confirm `SA360_LEADCAPTURE_NEXTGEN_INTAKE_STAGE`.** Documented as
+   `inventory_only` in production, which captures and inventories but does not
+   deliver. Leads arriving at that stage are not lost, but they are not
+   delivered either, so this is the flag to check before anyone concludes
+   intake is broken. UNKNOWN as read from this repository.
+6. **Add a `campaignRoutingRule` for each funnel that has no confirmed source
+   association.** Only Tori Haskell is in the confirmed registry. Without
+   either, a lead lands `routing_unmatched` and waits in review.
+7. **Fix the `ROB_ARDEN` registry entry.** `source-field-alias.registry.ts`
+   binds `ROB_ARDEN` to funnel `c5e832d0-ef1b-4837-960c-d312f7ebbd2b`, which is
+   not the active Rob Arden funnel `ccce1a2a`. Whichever is correct, the active
+   funnel currently has no confirmed association. Repository change, not a
+   provider change.
+8. **Rename `zippostal` to `zip` on the Zach Busch form,** or add it to the zip
+   alias list. It is not recognized today.
+9. **Rename `campaign` to `campaign_id` on the James Torrey form.**
+10. **Decide `age` versus `date_of_birth`** on James Torrey and both NEW VET
+    forms. They send a number with no birthday, so anything downstream that
+    needs a date has none. Aged eligibility is the A02 lane; this is the intake
+    half of that dependency.
+11. **Label the `buttons` and `buttons_copy` questions** so the answer carries
+    its question.
+12. **Note on the James Torrey funnel:** phone OTP was disabled on 2026-10-14
+    despite the funnel being named "Age + OTP", and email verification is off.
+    Flagged as a lead-quality observation, not an intake blocker.
+
+### 9.4 Exact manual setup instructions
+
+For Austin Wolfe, and as the reference for the two inactive integrations.
+Perform these in the LeadCapture.io console, with SA360 delivery flags
+unchanged.
+
+1. Open funnel **Austin Wolfe** (`7f8863aa`) → Integrations → Add integration →
+   Webhook.
+2. **URL:** `https://<sa360-api-host>/sources/leadcapture/nextgen/lead-created`.
+   The app host is in `docs/demo/leadcaptureio-webhook-setup.md`; use the same
+   host the three working integrations already point at.
+3. **Method** POST, **format** JSON. The NextGen route is JSON-only.
+4. **Header:** `x-sa360-leadcapture-nextgen-key` set to the value of
+   `SA360_LEADCAPTURE_NEXTGEN_WEBHOOK_SECRET`. Copy it from the secret store,
+   not from another integration's console view.
+5. **Field mapping.** Mirror an existing working integration, and make sure of
+   three things: `lead_id` is included as the system lead id; `parent_url` is
+   included, because source association keys on its hostname and path; and the
+   contact keys are spelled `first_name`, `last_name`, `email`, `phone`,
+   `state`.
+6. **Save, then activate.** For Rob Arden and Madison Pimentel, only this step
+   is needed: open the existing SA360 integration and set it active.
+7. **Do not enable Duplicate Lead Check with `skip_delivery`,** and do not
+   enable partial lead capture as part of this change. See 9.2.
+8. **Then register the funnel's page identity** for source association, or add a
+   routing rule, per checklist item 6. Until one exists the lead arrives and
+   waits in review rather than being lost.
+
+### 9.5 Controlled intake canary for a newly connected form
+
+This is the intake equivalent of section 7 and carries the same rule: no live
+lead may be submitted without separate written approval.
+
+1. **Before activating,** record the current lead count for the funnel and the
+   current `webhookRequests.bySource` counts from
+   `GET /admin/v1/delivery-diagnostics/summary`, so the canary has a baseline.
+2. **Activate the integration for one form only** — Rob Arden (78 leads) is the
+   lowest-volume candidate and already has its integration configured, so it is
+   the smallest change that proves the path.
+3. **Submit one test lead through the provider's own test facility,** which
+   requires approval. Confirm in SA360: one `SourceLeadEvent`, a non-generated
+   `sourceLeadId`, `submitted_at` distinct from `receivedAt`, and a routing
+   verdict that is either `routing_matched` or a `routing_unmatched` row visible
+   in review. An unmatched verdict is a pass for this step; it proves intake
+   works and routing configuration is the remaining item.
+4. **Ask the provider to resend that delivery.** Confirm one lead, one routing
+   decision, an unchanged `receivedAt`, and `idempotent_replay` in the webhook
+   request log. This exercises the NextGen lane's own idempotency, which is
+   already live, not the legacy guard.
+5. **Watch one day of real traffic with delivery still off,** then compare the
+   funnel's provider-side lead count against SA360's intake count for that
+   route. They should agree. A shortfall points at auth or mapping, both visible
+   in the webhook request log.
+6. **Only then hand off to the delivery lane** for a delivery-on canary, which
+   is A04's decision and not covered here.

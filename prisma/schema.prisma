@@ -1249,6 +1249,7 @@ model SourceFunnel {
   leadTypeKey              String?
   /// Request-only registry links. Saving a binding does not confirm origin.
   clientCampaignSourceBindings ClientCampaignSourceBinding[]
+  operatorSettings           SourceFunnelOperatorSettings?
   createdAt                DateTime                       @default(now())
   updatedAt                DateTime                       @updatedAt
 
@@ -1270,6 +1271,46 @@ model SourceFunnelLeadTypeAudit {
   previousKey    String?
   nextKey        String?
   actor          String
+  createdAt      DateTime @default(now())
+
+  @@index([sourceFunnelId, createdAt])
+}
+
+/// Operator-managed public funnel surface (scheduling URL and optional CTA).
+/// Draft columns are edited in Admin C.O.C. Published columns are read by the
+/// website funnel renderer. Intake, routing, and delivery do not read this row.
+model SourceFunnelOperatorSettings {
+  id                     String       @id @default(cuid())
+  sourceFunnelId         String       @unique
+  sourceFunnel           SourceFunnel @relation(fields: [sourceFunnelId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  /// Optimistic concurrency for save and publish.
+  revision               Int          @default(1)
+  /// Increments on each successful publish. Zero means never published.
+  configVersion          Int          @default(0)
+  draftSchedulingUrl     String?
+  publishedSchedulingUrl String?
+  draftCtaEnabled        Boolean      @default(false)
+  publishedCtaEnabled    Boolean      @default(false)
+  /// Short label for an optional post-submit CTA. Max length enforced in SQL.
+  draftCtaLabel          String?
+  publishedCtaLabel      String?
+  publishedAt            DateTime?
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
+
+  @@index([publishedAt])
+}
+
+/// Append-only evidence for funnel operator settings changes.
+model SourceFunnelOperatorSettingsAudit {
+  id             String   @id @default(cuid())
+  sourceFunnelId String
+  action         String
+  actor          String
+  revision       Int
+  configVersion  Int
+  beforeJson     Json
+  afterJson      Json
   createdAt      DateTime @default(now())
 
   @@index([sourceFunnelId, createdAt])

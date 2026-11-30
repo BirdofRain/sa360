@@ -6,6 +6,10 @@ import {
   associateClientSourceFunnelAction,
   clearClientSourceFunnelAssociationAction,
   configureClientSourceFunnelLeadTypeAction,
+  loadClientSourceFunnelSchedulingAction,
+  publishClientSourceFunnelSchedulingAction,
+  rollbackClientSourceFunnelSchedulingAction,
+  saveClientSourceFunnelSchedulingAction,
   confirmClientSourceFunnelAction,
   listClientSourceFunnelsAction,
   reassignClientSourceFunnelAction,
@@ -202,6 +206,12 @@ async function ClientSourceTools({
       reassignAction={reassignClientSourceFunnelAction}
       clearAction={clearClientSourceFunnelAssociationAction}
       configureLeadTypeAction={configureClientSourceFunnelLeadTypeAction}
+      schedulingPanel={{
+        loadAction: loadClientSourceFunnelSchedulingAction,
+        saveAction: saveClientSourceFunnelSchedulingAction,
+        publishAction: publishClientSourceFunnelSchedulingAction,
+        rollbackAction: rollbackClientSourceFunnelSchedulingAction,
+      }}
     />
   );
 }

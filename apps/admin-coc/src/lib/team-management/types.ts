@@ -18,6 +18,7 @@ export type TeamMember = {
   invitationStatus: TeamInvitationStatus;
   accessLevel: TeamAccessLevel | "none";
   permissions: string[];
+  marketingOperator: boolean;
   bound: boolean;
   lastLoginAt: string | null;
   invitationExpiresAt: string | null;

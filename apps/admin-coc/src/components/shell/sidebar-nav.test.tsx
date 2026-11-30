@@ -110,6 +110,29 @@ test("observer sidebar is the existing allowlist and has no admin groups", () =>
   assert.equal(screen.queryByRole("link", { name: "Team Workspace" }), null);
 });
 
+test("marketing navigation shows Marketing and hides Admin C.O.C. links", () => {
+  navState.pathname = "/marketing";
+  render(<SidebarNav navigation="marketing" />);
+  assert.equal(screen.getByRole("link", { name: "Marketing" }).getAttribute("href"), "/marketing");
+  assert.equal(screen.getByRole("link", { name: "Marketing" }).getAttribute("aria-current"), "page");
+  assert.equal(screen.queryByRole("link", { name: "Clients & Subaccounts" }), null);
+  assert.equal(screen.queryByRole("link", { name: "Orders" }), null);
+  assert.equal(screen.queryByRole("link", { name: "Team Management" }), null);
+  assert.equal(screen.queryByRole("link", { name: "Team Workspace" }), null);
+  assert.equal(screen.queryByRole("button", { name: "Admin Tools" }), null);
+});
+
+test("workspace plus marketing shows both homes and no admin tools", () => {
+  process.env.NEXT_PUBLIC_SA360_TEAM_WORKSPACE_ENABLED = "true";
+  navState.pathname = "/team-workspace";
+  render(<SidebarNav navigation="workspace_marketing" />);
+  assert.equal(screen.getByRole("link", { name: "Team Workspace" }).getAttribute("href"), "/team-workspace");
+  assert.equal(screen.getByRole("link", { name: "Marketing" }).getAttribute("href"), "/marketing");
+  assert.equal(screen.queryByRole("link", { name: "Clients & Subaccounts" }), null);
+  assert.equal(screen.queryByRole("button", { name: "Admin Tools" }), null);
+  delete process.env.NEXT_PUBLIC_SA360_TEAM_WORKSPACE_ENABLED;
+});
+
 test("team workspace appears in the team group only when its flag is exact true", () => {
   process.env.NEXT_PUBLIC_SA360_TEAM_WORKSPACE_ENABLED = "true";
   const shown = render(<SidebarNav />);

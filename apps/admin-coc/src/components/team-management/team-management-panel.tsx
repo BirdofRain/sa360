@@ -7,9 +7,11 @@ import { STAFF_SIGN_IN_URL } from "@sa360/shared/staff-sign-in-url";
 import {
   changeTeamAccessAction,
   disableTeamMemberAction,
+  grantMarketingOperatorAction,
   inviteTeamMemberAction,
   readTeamMemberAction,
   renewTeamInvitationAction,
+  revokeMarketingOperatorAction,
   revokeTeamAccessAction,
 } from "@/app/actions/team-management";
 import type { TeamAccessLevel, TeamActivityEntry, TeamMember } from "@/lib/team-management/types";
@@ -302,6 +304,27 @@ function MemberDetail({
           I confirm this grant of Administrator access.
         </label>
       ) : null}
+
+      <div className="mt-5 border-t border-slate-100 pt-4">
+        <p className="text-sm font-medium text-slate-800">Marketing operator</p>
+        <p className="mt-1 text-sm text-slate-600">
+          {member.marketingOperator ? "Granted" : "Not granted"}. This grant does not add Command Center, billing,
+          delivery, inventory, or staff administration.
+        </p>
+        <button
+          type="button"
+          disabled={pending}
+          className="mt-3 rounded-md border border-slate-300 px-3 py-2 text-sm disabled:opacity-50"
+          onClick={() => {
+            const action = member.marketingOperator ? revokeMarketingOperatorAction : grantMarketingOperatorAction;
+            void action({ staffPrincipalId: member.staffPrincipalId, email: member.email }).then((result) =>
+              result.ok ? onMessage(result.member, result.message) : onError(result.message)
+            );
+          }}
+        >
+          {member.marketingOperator ? "Revoke marketing operator" : "Grant marketing operator"}
+        </button>
+      </div>
 
       <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
         <label className="mr-auto flex items-center gap-2 text-sm text-slate-700">

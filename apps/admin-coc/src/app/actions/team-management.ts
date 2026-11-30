@@ -5,8 +5,10 @@ import {
   changeTeamAccess,
   createTeamMember,
   disableTeamMember,
+  grantMarketingOperator,
   loadTeamMember,
   renewTeamInvitation,
+  revokeMarketingOperator,
   revokeTeamAccess,
   TeamManagementError,
 } from "@/lib/team-management/server";
@@ -76,6 +78,30 @@ export async function disableTeamMemberAction(input: {
   await requireStaffAdministrator();
   try {
     return await disableTeamMember(input);
+  } catch (error) {
+    return rejected(error);
+  }
+}
+
+export async function grantMarketingOperatorAction(input: {
+  staffPrincipalId: string;
+  email: string;
+}): Promise<TeamMutationResult> {
+  await requireStaffAdministrator();
+  try {
+    return await grantMarketingOperator(input);
+  } catch (error) {
+    return rejected(error);
+  }
+}
+
+export async function revokeMarketingOperatorAction(input: {
+  staffPrincipalId: string;
+  email: string;
+}): Promise<TeamMutationResult> {
+  await requireStaffAdministrator();
+  try {
+    return await revokeMarketingOperator(input);
   } catch (error) {
     return rejected(error);
   }

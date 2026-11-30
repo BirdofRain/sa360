@@ -36,6 +36,10 @@ test("ordinary access levels never include admin_coc", () => {
   assert.equal(accessLevelFromPermissions(["team_operations", "team_workspace"]), "operations");
   assert.equal(accessLevelFromPermissions(["admin_coc", "team_manager"]), "administrator");
   assert.equal(accessLevelFromPermissions(["facebook_association_correction"]), "none");
+  assert.equal(accessLevelFromPermissions(["marketing_operator"]), "none");
+  assert.equal((permissionsForAccessLevel("manager") as readonly string[]).includes("marketing_operator"), false);
+  assert.equal((permissionsForAccessLevel("operations") as readonly string[]).includes("marketing_operator"), false);
+  assert.equal((permissionsForAccessLevel("administrator") as readonly string[]).includes("marketing_operator"), false);
 });
 
 test("sign-in links stay on the branded origin or localhost", () => {
@@ -112,5 +116,16 @@ test("account status follows the principal, the grant, and the invitation", () =
       now,
     }),
     "disabled"
+  );
+  assert.equal(
+    staffAccountStatus({
+      principalStatus: "active",
+      bound: true,
+      granted: ["marketing_operator"],
+      invitationStatus: "consumed",
+      invitationExpiresAt: future,
+      now,
+    }),
+    "active"
   );
 });

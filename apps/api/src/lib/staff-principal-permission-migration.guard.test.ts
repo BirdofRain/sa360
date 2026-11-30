@@ -51,7 +51,7 @@ test("staff schema is an explicit principal and grant, not a password or a role"
   assert.doesNotMatch(permission, /password|role/i);
   assert.match(
     schema,
-    /enum StaffPermissionKey \{\s*facebook_association_correction\s*admin_coc\s*team_workspace\s*team_manager\s*team_operations\s*\}/
+    /enum StaffPermissionKey \{\s*facebook_association_correction\s*admin_coc\s*team_workspace\s*team_manager\s*team_operations\s*marketing_operator\s*\}/
   );
   assert.match(schema, /enum StaffIdentityProvider \{\s*google\s*\}/);
 });
@@ -124,6 +124,20 @@ test("team management migration adds empty invitation tables and does not grant 
   assert.doesNotMatch(sql, /lifeagentlaunch\.com/);
   assert.doesNotMatch(sql, /admin_coc/);
   assert.doesNotMatch(ddl, /DROP INDEX "StaffPermission_one_effective_grant_key"/);
+});
+
+test("marketing operator migration adds the enum value and does not grant it", () => {
+  const sql = readFileSync(
+    join(migrationsDir, "20261130204500_staff_marketing_operator_permission", "migration.sql"),
+    "utf8"
+  );
+  const ddl = sql.replace(/--.*$/gm, "");
+  assert.match(sql, /ADD VALUE IF NOT EXISTS 'marketing_operator'/);
+  assert.doesNotMatch(ddl, /\bINSERT\s+INTO\b/i);
+  assert.doesNotMatch(ddl, /\bUPDATE\b/i);
+  assert.doesNotMatch(ddl, /\bDROP\b/i);
+  assert.doesNotMatch(sql, /lifeagentlaunch\.com/);
+  assert.doesNotMatch(sql, /admin_coc/);
 });
 
 test("prisma seeds do not create staff principals or permissions", () => {

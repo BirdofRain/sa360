@@ -2,6 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { resolvePageMeta } from "./page-meta.ts";
 
+test("resolvePageMeta names the marketing home without claiming sibling pages", () => {
+  assert.equal(resolvePageMeta("/marketing").title, "Marketing");
+  assert.equal(resolvePageMeta("/marketing/funnels").title, "SA360 Command Center");
+  assert.equal(resolvePageMeta("/marketing/landing").title, "SA360 Command Center");
+});
+
 test("resolvePageMeta returns Routing Dry Run for /routing-dry-run", () => {
   const meta = resolvePageMeta("/routing-dry-run");
   assert.equal(meta.title, "Routing Dry Run");

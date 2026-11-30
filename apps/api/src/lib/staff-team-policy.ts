@@ -34,6 +34,9 @@ export function permissionsForAccessLevel(level: StaffAccessLevel): StaffManaged
   return ["team_workspace", "team_operations"];
 }
 
+/** Permissions that mean the account still has some staff access. marketing_operator is not a team role. */
+const STAFF_ACCOUNT_ACCESS_PERMISSIONS = new Set<string>([...STAFF_MANAGED_PERMISSIONS, "marketing_operator"]);
+
 export function accessLevelFromPermissions(granted: readonly string[]): StaffAccessLevel | "none" {
   if (granted.includes("admin_coc")) return "administrator";
   if (granted.includes("team_manager")) return "manager";
@@ -70,9 +73,7 @@ export function staffAccountStatus(input: {
   now: Date;
 }): StaffAccountStatus {
   if (input.principalStatus !== "active") return "disabled";
-  const hasAccess = input.granted.some((permission) =>
-    (STAFF_MANAGED_PERMISSIONS as readonly string[]).includes(permission)
-  );
+  const hasAccess = input.granted.some((permission) => STAFF_ACCOUNT_ACCESS_PERMISSIONS.has(permission));
   if (input.bound) return hasAccess ? "active" : "revoked";
   if (input.invitationStatus === "canceled" || input.invitationStatus == null) return "invitation_canceled";
   if (

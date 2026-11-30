@@ -44,7 +44,9 @@ The claim response is `{ ok: false }` for every denial. It does not reveal wheth
 
 `/internal/staff/team/*` requires the staff Google service header, a signed staff session, an active Redis registration, an active bound principal, and `staffAdminCocAllows`. The issuer secret, admin API key, and shared-password cookie are not read.
 
-`POST /internal/staff/session/capabilities` returns `admin`, `workspace`, or `limited` from the current grants. Admin C.O.C. middleware uses that decision. `admin_coc` lands on `/`. `team_workspace` lands on `/team-workspace`. Anything else lands on `/staff`.
+`POST /internal/staff/session/capabilities` returns `admin`, `workspace_marketing`, `workspace`, `marketing`, or `limited` from the current grants. Admin C.O.C. middleware uses that decision. `admin_coc` lands on `/`. `team_workspace` lands on `/team-workspace`. `marketing_operator` without a team role lands on `/marketing`. A person who holds both team workspace and marketing operator keeps `/team-workspace` as home and can also open `/marketing`. Anything else lands on `/staff`.
+
+`marketing_operator` is not part of Administrator, Manager, or Operations. An administrator grants or revokes it from Team Management. Revoking all access clears it. Changing the team role does not.
 
 ## Team Workspace
 

@@ -29,15 +29,28 @@ export function staffAdminCocLandingPath(decision: StaffAdminCocDecision): "/" |
 
 export const STAFF_CAPABILITIES_PATH = "/internal/staff/session/capabilities";
 
-export type StaffCapability = "admin_coc" | "team_workspace" | "team_manager" | "team_operations";
+export type StaffCapability =
+  | "admin_coc"
+  | "team_workspace"
+  | "team_manager"
+  | "team_operations"
+  | "marketing_operator";
+
+export type StaffAccessName = "admin" | "workspace" | "workspace_marketing" | "marketing" | "limited" | "anonymous";
 
 export type StaffCapabilities = {
-  access: "admin" | "workspace" | "limited" | "anonymous";
+  access: StaffAccessName;
   permissions: StaffCapability[];
   staffPrincipalId: string | null;
 };
 
-const CAPABILITIES = new Set<StaffCapability>(["admin_coc", "team_workspace", "team_manager", "team_operations"]);
+const CAPABILITIES = new Set<StaffCapability>([
+  "admin_coc",
+  "team_workspace",
+  "team_manager",
+  "team_operations",
+  "marketing_operator",
+]);
 
 export function classifyStaffCapabilitiesResponse(status: number, body: unknown): StaffCapabilities {
   const anonymous: StaffCapabilities = { access: "anonymous", permissions: [], staffPrincipalId: null };
@@ -53,8 +66,29 @@ export function classifyStaffCapabilitiesResponse(status: number, body: unknown)
   if (record.access === "admin" && permissions.includes("admin_coc")) {
     return { access: "admin", permissions, staffPrincipalId: record.staffPrincipalId };
   }
-  if (record.access === "workspace" && permissions.includes("team_workspace") && !permissions.includes("admin_coc")) {
+  if (
+    record.access === "workspace_marketing" &&
+    permissions.includes("team_workspace") &&
+    permissions.includes("marketing_operator") &&
+    !permissions.includes("admin_coc")
+  ) {
+    return { access: "workspace_marketing", permissions, staffPrincipalId: record.staffPrincipalId };
+  }
+  if (
+    record.access === "workspace" &&
+    permissions.includes("team_workspace") &&
+    !permissions.includes("admin_coc") &&
+    !permissions.includes("marketing_operator")
+  ) {
     return { access: "workspace", permissions, staffPrincipalId: record.staffPrincipalId };
+  }
+  if (
+    record.access === "marketing" &&
+    permissions.includes("marketing_operator") &&
+    !permissions.includes("admin_coc") &&
+    !permissions.includes("team_workspace")
+  ) {
+    return { access: "marketing", permissions, staffPrincipalId: record.staffPrincipalId };
   }
   if (record.access === "limited") {
     return { access: "limited", permissions: [], staffPrincipalId: record.staffPrincipalId };
@@ -62,9 +96,12 @@ export function classifyStaffCapabilitiesResponse(status: number, body: unknown)
   return anonymous;
 }
 
-export function staffCapabilitiesLandingPath(access: StaffCapabilities["access"]): "/" | "/team-workspace" | "/staff" {
+export function staffCapabilitiesLandingPath(
+  access: StaffCapabilities["access"]
+): "/" | "/team-workspace" | "/marketing" | "/staff" {
   if (access === "admin") return "/";
-  if (access === "workspace") return "/team-workspace";
+  if (access === "workspace" || access === "workspace_marketing") return "/team-workspace";
+  if (access === "marketing") return "/marketing";
   return "/staff";
 }
 

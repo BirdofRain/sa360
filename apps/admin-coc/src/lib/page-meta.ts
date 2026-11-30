@@ -261,7 +261,13 @@ function matchesPagePrefix(pathname: string, prefix: string): boolean {
   return pathname.startsWith(boundary);
 }
 
+const marketingHome: PageMeta = {
+  title: "Marketing",
+  description: "Marketing operator home. Funnel drafts, landing copy, and scheduling stay on this surface.",
+};
+
 export function resolvePageMeta(pathname: string): PageMeta {
+  if (pathname === "/marketing") return marketingHome;
   if (/^\/clients\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\/notification-recipient$/.test(pathname)) {
     return {
       title: "Notification recipient",

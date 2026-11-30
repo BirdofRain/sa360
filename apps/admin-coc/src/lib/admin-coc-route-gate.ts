@@ -25,6 +25,7 @@ import {
 import { isMetaReviewerWorkspacePath } from "./meta-reviewer-access.ts";
 import { isUnauthenticatedPortalPath } from "./client-portal/portal-public-paths.ts";
 import { isFrontOfficePath } from "./front-office/auth-edge.ts";
+import { isMarketingOperatorDocumentPath } from "@sa360/shared/marketing-operator-access";
 import {
   shouldBlockAdminOnPublicMarketingHost,
   shouldRewriteRootToPublicLanding,
@@ -61,9 +62,10 @@ export type AdminCocRouteGateInput = {
    * Live staff Admin C.O.C. decision from the API. `none` is the default.
    * Middleware must not invent this from the cookie alone. `admin` is a
    * granted admin_coc session. `workspace` is a live staff session with
-   * team_workspace and without admin_coc. `limited` has neither.
+   * team_workspace and without admin_coc. `marketing` is marketing_operator
+   * without admin_coc. `workspace_marketing` holds both. `limited` has neither.
    */
-  staffAccess?: "admin" | "workspace" | "limited" | "none";
+  staffAccess?: "admin" | "workspace" | "workspace_marketing" | "marketing" | "limited" | "none";
   hasValidPortalSession: boolean;
   clientPortalLiveConfigured: boolean;
   frontOfficeDevPreview: boolean;
@@ -131,6 +133,11 @@ function isClientPortalBffPath(pathname: string): boolean {
   return pathname === "/api/client-portal" || pathname.startsWith("/api/client-portal/");
 }
 
+function isMarketingDocument(pathname: string): boolean {
+  const canonical = canonicalSecurityPath(pathname);
+  return canonical != null && isMarketingOperatorDocumentPath(canonical);
+}
+
 function isAdminApiPath(pathname: string): boolean {
   return pathname === "/api" || pathname.startsWith("/api/");
 }
@@ -191,12 +198,21 @@ function resolveFrontOfficeGate(input: AdminCocRouteGateInput): AdminCocRouteGat
 
   if (
     input.adminPasswordConfigured &&
-    (input.staffAccess === "limited" || input.staffAccess === "workspace") &&
+    (input.staffAccess === "limited" ||
+      input.staffAccess === "workspace" ||
+      input.staffAccess === "workspace_marketing" ||
+      input.staffAccess === "marketing") &&
     !input.hasAdminSession &&
     !input.hasValidPortalSession &&
     !input.frontOfficeDevPreview
   ) {
-    return { kind: "redirect", pathname: input.staffAccess === "workspace" ? "/team-workspace" : "/staff" };
+    const home =
+      input.staffAccess === "workspace" || input.staffAccess === "workspace_marketing"
+        ? "/team-workspace"
+        : input.staffAccess === "marketing"
+          ? "/marketing"
+          : "/staff";
+    return { kind: "redirect", pathname: home };
   }
 
   const authenticated =
@@ -253,10 +269,17 @@ function resolveAdminPasswordGate(input: AdminCocRouteGateInput): AdminCocRouteG
 
   if (role === ADMIN_COC_ROLE_ADMIN) return allow(attachAgentWorkspaceCsp);
 
-  if (input.staffAccess === "workspace") {
+  if (input.staffAccess === "workspace" || input.staffAccess === "workspace_marketing") {
     if (isTeamWorkspaceDocumentPath(pathname)) return allow(false);
+    if (input.staffAccess === "workspace_marketing" && isMarketingDocument(pathname)) return allow(false);
     if (isAdminApiPath(pathname)) return { kind: "forbidden", surface: "api" };
     return { kind: "redirect", pathname: "/team-workspace" };
+  }
+
+  if (input.staffAccess === "marketing") {
+    if (isMarketingDocument(pathname)) return allow(false);
+    if (isAdminApiPath(pathname)) return { kind: "forbidden", surface: "api" };
+    return { kind: "redirect", pathname: "/marketing" };
   }
 
   if (input.staffAccess === "limited") {

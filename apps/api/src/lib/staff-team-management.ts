@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { prisma as defaultPrisma } from "./db.js";
+import { clearMarketingOperatorGrant } from "./staff-marketing-operator.js";
 import { sendTransactionalEmail, type SendTransactionalEmailResult } from "./transactional-email.js";
 import {
   STAFF_HOSTED_DOMAIN,
@@ -69,6 +70,8 @@ export type StaffTeamMember = {
   invitationStatus: "none" | "pending" | "expired" | "consumed" | "canceled";
   accessLevel: StaffAccessLevel | "none";
   permissions: StaffManagedPermission[];
+  /** Additive grant. Independent of accessLevel. Revoke access clears it. */
+  marketingOperator: boolean;
   bound: boolean;
   lastLoginAt: string | null;
   invitationExpiresAt: string | null;
@@ -312,6 +315,7 @@ export async function revokeStaffAccess(
 ): Promise<{ ok: true; member: StaffTeamMember } | { ok: false; code: StaffTeamCode }> {
   return mutateMembership(input, db, async (tx, principal, now) => {
     await grantDesired(tx, principal.id, [], now);
+    await clearMarketingOperatorGrant(tx, principal.id, now);
     await cancelPendingInvitation(tx, principal.id, now);
     await writeEvent(tx, {
       staffPrincipalId: principal.id,
@@ -530,7 +534,7 @@ export async function claimApprovedStaffInvitation(
 export async function readGrantedStaffPermissions(
   input: { staffPrincipalId: string },
   db: TeamDb = defaultPrisma
-): Promise<StaffManagedPermission[] | null> {
+): Promise<Array<StaffManagedPermission | "marketing_operator"> | null> {
   if (!PRINCIPAL_PATTERN.test(input.staffPrincipalId)) return null;
   try {
     const rows = await db.staffPermission.findMany({
@@ -538,11 +542,12 @@ export async function readGrantedStaffPermissions(
         staffPrincipalId: input.staffPrincipalId,
         status: "granted",
         revokedAt: null,
-        permission: { in: [...STAFF_MANAGED_PERMISSIONS] },
+        permission: { in: [...STAFF_MANAGED_PERMISSIONS, "marketing_operator"] },
       },
       select: { permission: true },
     });
     return rows.flatMap((row) => {
+      if (row.permission === "marketing_operator") return ["marketing_operator" as const];
       const permission = asManaged(row.permission);
       return permission ? [permission] : [];
     });
@@ -896,6 +901,7 @@ function toMember(
   emailEvent: { kind: string } | null,
   now: Date
 ): StaffTeamMember {
+  const marketingOperator = row.permissions.some((permission) => permission.permission === "marketing_operator");
   const granted = row.permissions.flatMap((permission) => {
     const value = asManaged(permission.permission);
     return value ? [value] : [];
@@ -909,7 +915,7 @@ function toMember(
     accountStatus: staffAccountStatus({
       principalStatus: row.status === "active" ? "active" : "disabled",
       bound: row.providerSubject != null,
-      granted,
+      granted: marketingOperator ? [...granted, "marketing_operator"] : granted,
       invitationStatus: invitation?.status ?? null,
       invitationExpiresAt: invitation?.expiresAt ?? null,
       now,
@@ -921,6 +927,7 @@ function toMember(
     }),
     accessLevel: accessLevel === "none" ? (invitation && !row.providerSubject ? invitation.accessLevel : "none") : accessLevel,
     permissions: granted,
+    marketingOperator,
     bound: row.providerSubject != null,
     lastLoginAt: login ? login.createdAt.toISOString() : null,
     invitationExpiresAt: invitation ? invitation.expiresAt.toISOString() : null,

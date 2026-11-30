@@ -74,6 +74,34 @@ export async function disableTeamMember(input: { staffPrincipalId: string; email
   return { ok: true, member: result.data.member, message: "Account disabled. Sign-in is now denied." };
 }
 
+export async function grantMarketingOperator(input: {
+  staffPrincipalId: string;
+  email: string;
+}): Promise<TeamMutationResult> {
+  const result = await teamRequest<{ member: TeamMember; alreadyGranted?: boolean }>(
+    "/internal/staff/team/marketing-operator/grant",
+    { ...input, confirm: true }
+  );
+  if (!result.ok) return result;
+  return {
+    ok: true,
+    member: result.data.member,
+    message: result.data.alreadyGranted ? "Marketing operator was already granted." : "Marketing operator granted.",
+  };
+}
+
+export async function revokeMarketingOperator(input: {
+  staffPrincipalId: string;
+  email: string;
+}): Promise<TeamMutationResult> {
+  const result = await teamRequest<{ member: TeamMember }>("/internal/staff/team/marketing-operator/revoke", {
+    ...input,
+    confirm: true,
+  });
+  if (!result.ok) return result;
+  return { ok: true, member: result.data.member, message: "Marketing operator revoked. The grant row stays in the audit history." };
+}
+
 export async function renewTeamInvitation(input: { staffPrincipalId: string; email: string }): Promise<TeamMutationResult> {
   const result = await teamRequest<{ member: TeamMember; emailDelivery: string; emailDetail: string }>(
     "/internal/staff/team/members/invitation/renew",
@@ -137,6 +165,8 @@ function messageForCode(code: string | null, status: number): string {
   if (code === "already_bound") return "That person has already connected a Google account.";
   if (code === "expired") return "That invitation is expired. Renew it and send the sign-in link again.";
   if (code === "email_mismatch") return "That email does not match the selected person.";
+  if (code === "missing_grant") return "That person does not have a marketing operator grant.";
+  if (code === "unbound") return "That person has not connected a Google account yet.";
   if (code === "self_protected") return "You cannot remove your own administrator access or disable your own account.";
   if (code === "last_administrator") return "Another active administrator must remain. This change was not saved.";
   if (code === "unavailable" || status === 503) return "The team service is unavailable. Nothing was changed.";

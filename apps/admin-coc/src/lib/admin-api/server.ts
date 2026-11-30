@@ -103,6 +103,7 @@ import { ADMIN_COC_SIGN_IN_REQUIRED } from "../admin-coc-session.ts";
 import { staffWorkspaceAdminApiAllowed } from "../staff-workspace-api-allowlist.ts";
 import {
   applyNamedStaffAssertionHeader,
+  marketingCallAttributesStaff,
   mintNamedStaffOnboardingHeader,
   namedStaffPrincipalId,
   onboardingWriteAttributesStaff,
@@ -218,7 +219,15 @@ export async function adminRequestJson<T>(
 ): Promise<AdminFetchResult<T>> {
   const access = await readAdminCocAccess();
   if (access.kind === "staff_workspace") {
-    if (!staffWorkspaceAdminApiAllowed(access.permissions, method, path)) {
+    const marketing =
+      access.marketingOperator && marketingCallAttributesStaff(method, path);
+    if (!marketing && !staffWorkspaceAdminApiAllowed(access.permissions, method, path)) {
+      return { ok: false, status: 403, body: ADMIN_COC_FORBIDDEN };
+    }
+    return executeAttributedAdminApiRequest<T>(access, method, path, body, init);
+  }
+  if (access.kind === "staff_marketing") {
+    if (!marketingCallAttributesStaff(method, path)) {
       return { ok: false, status: 403, body: ADMIN_COC_FORBIDDEN };
     }
     return executeAttributedAdminApiRequest<T>(access, method, path, body, init);
@@ -244,7 +253,10 @@ async function executeAttributedAdminApiRequest<T>(
   init?: { signal?: AbortSignal; headers?: Record<string, string> }
 ): Promise<AdminFetchResult<T>> {
   const principalId = namedStaffPrincipalId(access);
-  if (!principalId || !onboardingWriteAttributesStaff(method, path)) {
+  if (
+    !principalId ||
+    !(onboardingWriteAttributesStaff(method, path) || marketingCallAttributesStaff(method, path))
+  ) {
     return executeAuthorizedAdminApiRequest<T>(method, path, body, init);
   }
   const minted = mintNamedStaffOnboardingHeader(principalId);

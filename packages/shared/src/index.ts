@@ -24,3 +24,4 @@ export * from "./campaign-lead-type.js";
 export * from "./sms-canary-isolation.js";
 export * from "./funnel-management.js";
 export * from "./native-funnel.js";
+export * from "./native-funnel-attribution.js";

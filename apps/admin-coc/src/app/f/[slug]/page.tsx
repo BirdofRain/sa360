@@ -30,5 +30,9 @@ export default async function NativeFunnelPublicPage({
   const { slug } = await params;
   const funnel = await loadPublishedNativeFunnel(slug);
   if (!funnel) notFound();
-  return <NativeFunnelSurface content={funnel.content} templateKey={funnel.templateKey} />;
+  return (
+    <div className="min-h-screen bg-[#f8f7ff]">
+      <NativeFunnelSurface content={funnel.content} templateKey={funnel.templateKey} />
+    </div>
+  );
 }

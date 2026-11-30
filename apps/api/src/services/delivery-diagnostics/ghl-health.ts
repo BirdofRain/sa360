@@ -14,7 +14,10 @@
 import type { Prisma } from "@prisma/client";
 
 import type { DeliveryRetryDisposition } from "../ghl-delivery-adapter/vet-ghl-delivery-contract.js";
-import { isPersistedLiveDestination } from "../ghl-destination-authorization.js";
+import {
+  clientStatusAllowsUnattendedGhlDelivery,
+  isPersistedLiveDestination,
+} from "../ghl-destination-authorization.js";
 import { loadAttemptIds, loadOnboardingKeys } from "../lead-delivery/portal-ghl-delivery.js";
 import {
   RUN_DIAGNOSTIC_DESTINATION_SELECT,
@@ -157,7 +160,10 @@ export function classifyGhlDelivery(input: {
     if (input.destinationState !== "live") {
       return { class: "intentional_non_delivery", failedRequiredSteps: none, code: input.destinationState };
     }
-    if (input.accountStatus && input.accountStatus !== "active") {
+    // Only a status the execution gate actually refuses makes a missing run
+    // intentional. An `onboarding` client is delivered to, so a settlement with
+    // no run is unexplained for it, not deliberate.
+    if (input.accountStatus && !clientStatusAllowsUnattendedGhlDelivery(input.accountStatus)) {
       return { class: "intentional_non_delivery", failedRequiredSteps: none, code: `client_${input.accountStatus}` };
     }
     return { class: "settled_without_run_unexplained", failedRequiredSteps: none, code: sanitizeCode(outbox.outcome) };

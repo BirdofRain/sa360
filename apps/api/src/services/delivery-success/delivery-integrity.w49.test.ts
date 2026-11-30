@@ -27,6 +27,7 @@ import {
   receiptFromPersistedStep,
 } from "../ghl-delivery-adapter/vet-ghl-delivery-contract.js";
 import { sheetsEventWriteDisposition } from "../company-sheets-delivery/sheets-event-write-guard.js";
+import { clientStatusAllowsUnattendedGhlDelivery } from "../ghl-destination-authorization.js";
 
 const CLIENT = "client_w49";
 const OTHER_CLIENT = "client_w49_other";
@@ -285,4 +286,17 @@ test("duplicate retry: a second Sheets job for the same event cannot append agai
     { id: "job_never_sent", idempotencyKey: `lead:${CLIENT}:${EVENT}`, status: "failed", rowsWritten: 0, appendStartedAt: null },
   ];
   assert.equal(sheetsEventWriteDisposition(neverSent, `campaign:${CLIENT}:${EVENT}`), "clear");
+});
+
+test("paused client: the execution gate and the diagnostics classifier refuse the same statuses", () => {
+  // Agreement is the point. When the classifier refuses a status the gate
+  // allows, a settlement with no run reads as deliberate for a client that
+  // would in fact have been delivered to, and the gap never reaches an
+  // operator.
+  assert.equal(clientStatusAllowsUnattendedGhlDelivery("active"), true);
+  assert.equal(clientStatusAllowsUnattendedGhlDelivery("onboarding"), true);
+  assert.equal(clientStatusAllowsUnattendedGhlDelivery("paused"), false);
+  assert.equal(clientStatusAllowsUnattendedGhlDelivery("archived"), false);
+  assert.equal(clientStatusAllowsUnattendedGhlDelivery(null), true);
+  assert.equal(clientStatusAllowsUnattendedGhlDelivery(" paused "), false);
 });

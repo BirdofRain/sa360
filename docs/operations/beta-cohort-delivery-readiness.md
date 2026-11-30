@@ -25,7 +25,8 @@ Reuse the existing predicates. Do not re-derive readiness by hand.
 | --- | --- | --- |
 | Can this destination accept a write at all? | `evaluateDestinationReadiness` (`destination-readiness.service.ts`) | Admin client detail; `blockers`, `missingConfig`, `issueCodes` |
 | Is live delivery authorized? | `isPersistedLiveDestination` (`ghl-destination-authorization.ts`) | `deliveryEnabled`, `deliveryMode`, `clientCutoverApproved`, `internalApprovalStatus` |
-| Is the account itself eligible for unattended delivery? | `ClientAccount.status` | `active` and `onboarding` deliver; `paused` and `archived` are skipped as `client_not_active` |
+| Is the account eligible for unattended GHL delivery? | `clientStatusAllowsUnattendedGhlDelivery` (`ghl-destination-authorization.ts`) | `active` and `onboarding` deliver; `paused` and `archived` are skipped as `client_not_active` |
+| Is the account eligible for the campaign Sheets drain? | `ClientAccount.status` (`company-sheets-dispatch.service.ts`, #372) | Only `active`. `onboarding` is **not** drained |
 | What happened to recent leads? | `GET /admin/v1/delivery-diagnostics/summary` | `attention` list and `coverage` statements |
 | Why did one lead not land? | `GET /admin/v1/delivery-diagnostics/ghl-runs/:runId` | Step statuses, requirement source, retry disposition |
 | Is the Sheets mapping the one delivery uses? | `findPublishedColumnMap` (`column-maps.ts`) | A `published` row for the funnel scope, else the `shared` scope |
@@ -41,7 +42,9 @@ answer for that client. Every gate below is a read of stored configuration.
    routed location.
 3. **Account status** — `paused` and `archived` accounts are skipped before any GHL
    write. `onboarding` is allowed, because a beta destination is often fully activated
-   before the account row is promoted.
+   before the account row is promoted. The campaign Sheets drain is stricter and runs
+   only for `active`, so **an `onboarding` client receives GHL leads but no Sheets
+   rows**. Confirm which of the two a cohort client is expected to get.
 4. **OAuth** — the location must be linked to this client with `connected` status.
 5. **Workflow configuration** — a workflow id must exist and the trigger mode must not
    be `none`, otherwise the run is skipped as `workflow_required`.
@@ -137,10 +140,11 @@ cannot perform.
 3. **`held_uncertain` rows need a human read.** By design an uncertain remote outcome
    is never repeated automatically. Clearing one requires looking at the contact in
    GHL and then releasing or abandoning it.
-4. **Account status convention.** `onboarding` accounts are allowed to receive
-   unattended delivery while `paused` and `archived` are not. If the cohort intends
-   `onboarding` to mean "not yet receiving leads", that is a configuration decision,
-   not a code change, and the destination should stay un-activated.
+4. **Account status convention, and the two channels disagree on it.** GHL delivers
+   to `onboarding`; the campaign Sheets drain does not. That divergence is deliberate
+   and now recorded in both places, but it means an `onboarding` cohort client is
+   half-covered. Decide per client whether `onboarding` means "receiving leads". If it
+   does not, leave the destination un-activated rather than relying on the status.
 5. **Sheets and GHL remain independent channels.** A canonical Sheets delivery does
    not imply a canonical GHL delivery and neither retries the other. A cohort that
    expects both needs both rows of the matrix to read `GO`.

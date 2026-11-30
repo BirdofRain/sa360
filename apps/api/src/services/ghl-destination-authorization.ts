@@ -38,6 +38,28 @@ export function isPersistedLiveDestination(
   );
 }
 
+/**
+ * Account statuses that stop unattended lead flow into a client's CRM.
+ *
+ * `onboarding` is left out: a client can be activated for GHL before the
+ * account row is promoted, and blocking it would stop a configured beta
+ * destination. The campaign Sheets drain applies the broader `!== "active"`
+ * rule to already-committed intents, so the two channels disagree on
+ * `onboarding` by design.
+ */
+const CLIENT_STATUSES_WITHOUT_UNATTENDED_DELIVERY = new Set(["paused", "archived"]);
+
+/**
+ * Whether the account itself permits unattended GHL delivery.
+ *
+ * The execution gate and the diagnostics classifier must agree on this, or a
+ * settlement with no run reads as intentional for a client that would in fact
+ * have been delivered to.
+ */
+export function clientStatusAllowsUnattendedGhlDelivery(status: string | null | undefined): boolean {
+  return !CLIENT_STATUSES_WITHOUT_UNATTENDED_DELIVERY.has(status?.trim() ?? "");
+}
+
 export type DeliveryRunDispositionInput = {
   status: string;
   stepRuns: Array<{

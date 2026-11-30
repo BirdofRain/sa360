@@ -241,3 +241,70 @@ test("claim returns no oracle and ignores a caller-supplied principal or enrollm
   assert.equal(missingService.statusCode, 401);
   assert.equal(claims, 1);
 });
+
+test("capabilities distinguish marketing operator from a team manager", async () => {
+  const { app, registry } = await teamApp({ permissions: async () => ["marketing_operator"] });
+  const signed = sessionToken();
+  assert.equal(await registry.register(signed.claims, issuedNow()), "registered");
+  const headers = { [STAFF_GOOGLE_SERVICE_HEADER]: SERVICE, [STAFF_SESSION_HEADER]: signed.token };
+  const marketing = await app.inject({ method: "POST", url: "/internal/staff/session/capabilities", headers });
+  assert.equal(marketing.statusCode, 200);
+  assert.deepEqual(marketing.json(), {
+    ok: true,
+    access: "marketing",
+    permissions: ["marketing_operator"],
+    staffPrincipalId: PRINCIPAL,
+  });
+  await app.close();
+
+  const both = await teamApp({
+    permissions: async () => ["team_workspace", "team_manager", "marketing_operator"],
+    sessionRegistry: registry,
+  });
+  const combined = await both.app.inject({ method: "POST", url: "/internal/staff/session/capabilities", headers });
+  assert.equal(combined.json().access, "workspace_marketing");
+  assert.equal(combined.json().permissions.includes("admin_coc"), false);
+  await both.app.close();
+});
+
+test("marketing operator grant requires confirmation and an administrator", async () => {
+  let grants = 0;
+  const { app, registry } = await teamApp({
+    allows: async () => "allowed",
+    grantMarketing: async () => {
+      grants += 1;
+      return { ok: false, code: "forbidden" };
+    },
+  });
+  const signed = sessionToken();
+  assert.equal(await registry.register(signed.claims, issuedNow()), "registered");
+  const headers = { [STAFF_GOOGLE_SERVICE_HEADER]: SERVICE, [STAFF_SESSION_HEADER]: signed.token };
+  const unconfirmed = await app.inject({
+    method: "POST",
+    url: "/internal/staff/team/marketing-operator/grant",
+    headers,
+    payload: { staffPrincipalId: PRINCIPAL, email: "ada.staff@lifeagentlaunch.com" },
+  });
+  assert.equal(unconfirmed.statusCode, 400);
+  assert.equal(unconfirmed.json().code, "rejected");
+  assert.equal(grants, 0);
+
+  const { app: managerApp, registry: managerRegistry } = await teamApp({
+    allows: async () => "absent",
+    grantMarketing: async () => {
+      throw new Error("manager must not grant marketing");
+    },
+  });
+  const managerSession = sessionToken();
+  assert.equal(await managerRegistry.register(managerSession.claims, issuedNow()), "registered");
+  const denied = await managerApp.inject({
+    method: "POST",
+    url: "/internal/staff/team/marketing-operator/grant",
+    headers: { [STAFF_GOOGLE_SERVICE_HEADER]: SERVICE, [STAFF_SESSION_HEADER]: managerSession.token },
+    payload: { staffPrincipalId: PRINCIPAL, email: "ada.staff@lifeagentlaunch.com", confirm: true },
+  });
+  assert.equal(denied.statusCode, 403);
+  assert.equal(denied.json().code, "forbidden");
+  await app.close();
+  await managerApp.close();
+});

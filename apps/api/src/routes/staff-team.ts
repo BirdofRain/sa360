@@ -30,6 +30,7 @@ import {
   type StaffTeamCode,
   type StaffTeamMember,
 } from "../lib/staff-team-management.js";
+import { grantMarketingOperator, revokeMarketingOperator } from "../lib/staff-marketing-operator.js";
 import { isStaffAccessLevel, type StaffAccessLevel } from "../lib/staff-team-policy.js";
 
 const PRINCIPAL_ID_PATTERN = /^c[a-z0-9]{24}$/;
@@ -48,6 +49,8 @@ export type StaffTeamRouteDeps = {
   disable?: typeof disableStaffTeamMember;
   renew?: typeof renewStaffInvitation;
   permissions?: typeof readGrantedStaffPermissions;
+  grantMarketing?: typeof grantMarketingOperator;
+  revokeMarketing?: typeof revokeMarketingOperator;
 };
 
 /**
@@ -70,6 +73,8 @@ export async function staffTeamRoutes(app: FastifyInstance, opts: StaffTeamRoute
   const disable = opts.disable ?? disableStaffTeamMember;
   const renew = opts.renew ?? renewStaffInvitation;
   const permissions = opts.permissions ?? readGrantedStaffPermissions;
+  const grantMarketing = opts.grantMarketing ?? grantMarketingOperator;
+  const revokeMarketing = opts.revokeMarketing ?? revokeMarketingOperator;
 
   app.post("/internal/staff/session/capabilities", async (request, reply) => {
     if (!staffGoogleApiReady(env)) return reply.code(404).send({ ok: false });
@@ -80,7 +85,7 @@ export async function staffTeamRoutes(app: FastifyInstance, opts: StaffTeamRoute
     if (!actor.ok) return reply.code(actor.status).send({ ok: false });
     const granted = await permissions({ staffPrincipalId: actor.staffPrincipalId });
     if (!granted) return reply.code(503).send({ ok: false });
-    const access = granted.includes("admin_coc") ? "admin" : granted.includes("team_workspace") ? "workspace" : "limited";
+    const access = staffAccessFromGrants(granted);
     return { ok: true, access, permissions: granted, staffPrincipalId: actor.staffPrincipalId };
   });
 
@@ -171,6 +176,38 @@ export async function staffTeamRoutes(app: FastifyInstance, opts: StaffTeamRoute
     return mutation(reply, disabled);
   });
 
+  app.post("/internal/staff/team/marketing-operator/grant", async (request, reply) => {
+    const actor = await requireAdministrator(request, reply, env, sessionRegistry, findById, allows);
+    if (!actor) return;
+    const target = confirmedTarget(request.body);
+    if (!target) return reply.code(400).send({ ok: false, code: "rejected" });
+    const granted = await grantMarketing({
+      actorStaffPrincipalId: actor.staffPrincipalId,
+      staffPrincipalId: target.staffPrincipalId,
+      email: target.email,
+    });
+    if (!granted.ok) return reply.code(statusForMarketing(granted.code)).send({ ok: false, code: granted.code });
+    const member = await read({ staffPrincipalId: target.staffPrincipalId });
+    if (!member) return reply.code(503).send({ ok: false, code: "unavailable" });
+    return { ok: true, member, alreadyGranted: granted.alreadyGranted };
+  });
+
+  app.post("/internal/staff/team/marketing-operator/revoke", async (request, reply) => {
+    const actor = await requireAdministrator(request, reply, env, sessionRegistry, findById, allows);
+    if (!actor) return;
+    const target = confirmedTarget(request.body);
+    if (!target) return reply.code(400).send({ ok: false, code: "rejected" });
+    const revoked = await revokeMarketing({
+      actorStaffPrincipalId: actor.staffPrincipalId,
+      staffPrincipalId: target.staffPrincipalId,
+      email: target.email,
+    });
+    if (!revoked.ok) return reply.code(statusForMarketing(revoked.code)).send({ ok: false, code: revoked.code });
+    const member = await read({ staffPrincipalId: target.staffPrincipalId });
+    if (!member) return reply.code(503).send({ ok: false, code: "unavailable" });
+    return { ok: true, member };
+  });
+
   app.post("/internal/staff/team/members/invitation/renew", async (request, reply) => {
     const actor = await requireAdministrator(request, reply, env, sessionRegistry, findById, allows);
     if (!actor) return;
@@ -247,6 +284,25 @@ function mutation(
 ) {
   if (!result.ok) return reply.code(statusFor(result.code)).send({ ok: false, code: result.code });
   return { ok: true, member: result.member };
+}
+
+export function staffAccessFromGrants(
+  granted: readonly string[]
+): "admin" | "workspace_marketing" | "workspace" | "marketing" | "limited" {
+  if (granted.includes("admin_coc")) return "admin";
+  const workspace = granted.includes("team_workspace");
+  const marketing = granted.includes("marketing_operator");
+  if (workspace && marketing) return "workspace_marketing";
+  if (workspace) return "workspace";
+  if (marketing) return "marketing";
+  return "limited";
+}
+
+function statusForMarketing(code: string): 400 | 401 | 403 | 503 {
+  if (code === "unavailable") return 503;
+  if (code === "forbidden") return 403;
+  if (code === "rejected" || code === "email_mismatch") return 400;
+  return 401;
 }
 
 function statusFor(code: StaffTeamCode): 400 | 401 | 409 | 503 {

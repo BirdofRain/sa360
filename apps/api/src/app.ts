@@ -97,6 +97,8 @@ import { adminClientOnboardingV2GhlRoutes } from "./routes/admin-client-onboardi
 import { adminClientOnboardingV2TestRoutes } from "./routes/admin-client-onboarding-v2-test.js";
 import { adminClientOnboardingGoogleOnlyPreflightRoutes } from "./routes/admin-client-onboarding-google-only-preflight.js";
 import { adminClientOnboardingV2ConfigRoutes } from "./routes/admin-client-onboarding-v2-config.js";
+import { registerMarketingOperatorScope } from "./lib/marketing-operator-scope.js";
+import { adminMarketingAccessRoutes } from "./routes/admin-marketing-access.js";
 import { onboardingGhlRouteDeps } from "./services/client-onboarding-v2/onboarding-ghl-bindings.js";
 import { createPrismaCapturedTestStore } from "./services/client-onboarding-v2/onboarding-test-store.js";
 import { loadCapturedTestWorld } from "./services/client-onboarding-v2/onboarding-world.js";
@@ -139,6 +141,8 @@ export async function buildApp() {
     }
   }
 
+  registerMarketingOperatorScope(app);
+
   await app.register(webhookRoutes);
   await app.register(webhookLeadCaptureIoRoutes);
   await app.register(sourcesFacebookRoutes);
@@ -155,6 +159,7 @@ export async function buildApp() {
   await app.register(adminDeliveryReadinessRoutes, { prefix: "/admin/v1" });
   await app.register(adminClientsRoutes, { prefix: "/admin/v1" });
   await app.register(adminSourceFunnelRoutes, { prefix: "/admin/v1" });
+  await app.register(adminMarketingAccessRoutes, { prefix: "/admin/v1" });
   await app.register(adminClientCampaignInventoryRoutes, { prefix: "/admin/v1" });
   await app.register(adminFacebookCaptureRoutes, { prefix: "/admin/v1" });
   await app.register(adminFacebookSourceResolutionRoutes, { prefix: "/admin/v1" });

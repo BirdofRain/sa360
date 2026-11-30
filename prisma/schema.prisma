@@ -4788,12 +4788,15 @@ enum StaffPrincipalStatus {
 /// grant Admin C.O.C. access.
 /// team_workspace, team_manager, and team_operations are staff workspace
 /// permissions. None of them grants admin_coc.
+/// marketing_operator is a separate marketing grant. It does not grant
+/// admin_coc, team_workspace, or any team role, and those roles do not grant it.
 enum StaffPermissionKey {
   facebook_association_correction
   admin_coc
   team_workspace
   team_manager
   team_operations
+  marketing_operator
 }
 
 /// Explicit grant state. revoked is not authorization.

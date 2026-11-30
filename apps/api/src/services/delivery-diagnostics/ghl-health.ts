@@ -168,10 +168,33 @@ export function classifyGhlDelivery(input: {
   if (status === "executing") return { class: "held_stale_executing", failedRequiredSteps: none, code: null };
 
   if (status === "failed") {
-    const failedRequiredSteps = diagnostic.steps
+    const hardFailedRequiredSteps = diagnostic.steps
       .filter((step) => step.status === "failed" && step.required === true)
       .map((step) => ({ stepType: step.stepType, errorCode: step.errorCode, httpStatus: step.httpStatus }));
-    const code = failedRequiredSteps[0]?.errorCode ?? null;
+    // A required step blocked before send is stored as `skipped`, not `failed`.
+    // Without this an operator saw a terminal failure naming no step at all.
+    const incompleteRequiredSteps = diagnostic.steps
+      .filter(
+        (step) =>
+          step.required === true && step.status !== "succeeded" && step.status !== "partial_success"
+      )
+      .map((step) => ({ stepType: step.stepType, errorCode: step.errorCode, httpStatus: step.httpStatus }));
+    const failedRequiredSteps =
+      hardFailedRequiredSteps.length > 0 ? hardFailedRequiredSteps : incompleteRequiredSteps;
+    const code = failedRequiredSteps.find((step) => step.errorCode)?.errorCode ?? null;
+    // A proven contact whose required workflow never enrolled keeps its own
+    // class. The failed run status is what stops the resend, not a lost contact.
+    // A step that failed over the wire is the stronger signal and wins.
+    if (
+      hardFailedRequiredSteps.length === 0 &&
+      diagnostic.verdict.contactReceived &&
+      diagnostic.run.workflowStartRequiredRecorded === true
+    ) {
+      const workflowReason = diagnostic.verdict.canonicalReasons.find((reason) => reason.startsWith("workflow_"));
+      if (workflowReason) {
+        return { class: "contact_delivered_required_workflow_incomplete", failedRequiredSteps, code: workflowReason };
+      }
+    }
     if (diagnostic.retry.disposition === "hold" || !diagnostic.retry.automaticRetryPending) {
       return { class: "terminal_required_step_failure", failedRequiredSteps, code };
     }

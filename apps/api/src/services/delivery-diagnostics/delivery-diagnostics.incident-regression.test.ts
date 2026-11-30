@@ -255,3 +255,95 @@ test("a succeeded run without contact step evidence is unverified, never deliver
   assert.equal(classify(runFixture({ status: "succeeded", stepRuns: [noReceipt, tagStep(2)] })), "contact_not_verified");
   assert.equal(classify(runFixture({ status: "succeeded", stepRuns: [] })), "contact_not_verified");
 });
+
+/**
+ * Contact and tags written, no opportunity configured, and a required workflow
+ * blocked before send. The run fails because the required operation never
+ * completed, and the diagnostics class must still name the workflow rather
+ * than report an unexplained terminal failure.
+ */
+const workflowBlockedBeforeSend = (order = 3) =>
+  step(
+    {
+      stepType: "start_workflow",
+      status: "skipped",
+      errorCode: "workflow_blocked",
+      errorSummary: "Workflow enrollment waits until required custom field writes succeed.",
+      responseRedactedJson: {
+        externalCallExecuted: false,
+        workflowBlocked: true,
+        vetOperationReceipt: {
+          operation: "workflow",
+          outcome: "failed_before_send",
+          externalId: null,
+          httpStatus: null,
+          idempotencyKey: "assoc:workflow",
+        },
+      },
+    },
+    order
+  );
+
+function blockedWorkflowIncident() {
+  const steps = [contactStep(1), tagStep(2), workflowBlockedBeforeSend(3)];
+  const runStatus = deriveLiveCanaryRunStatus({
+    stepOutcomes: steps,
+    flags: { ownerRequired: false, workflowRequired: true, stampRequired: false },
+    contactIdGhl: "contact_1",
+    opportunityConfigured: false,
+  });
+  const run = runFixture({ status: runStatus, workflowStartRequired: true, stepRuns: steps });
+  const settlement = outboxTerminalFromDelivery({
+    outcome: "executed",
+    reason: runStatus,
+    runId: run.id,
+    status: runStatus,
+    externalCallExecuted: true,
+  });
+  if (settlement.action !== "settle") throw new Error("unreachable");
+  const outbox: StoredOutboxForDiagnostic = outboxFixture({
+    status: settlement.status,
+    outcome: settlement.outcome,
+    lastError: settlement.lastError,
+    externalCallExecuted: settlement.externalCallExecuted,
+    liveRunId: settlement.liveRunId,
+    settledAt: null,
+  });
+  return { run, outbox, runStatus };
+}
+
+test("a blocked required workflow fails the run and is not reported as a delivery", () => {
+  const { runStatus, run } = blockedWorkflowIncident();
+  assert.equal(runStatus, "failed");
+  // The contact and tag receipts are completed, so the replay resumes and
+  // re-attempts only the workflow.
+  assert.equal(deliveryRetryDisposition(run), "resume");
+});
+
+test("a blocked required workflow is classified as an incomplete required workflow, naming the step", () => {
+  const { run, outbox } = blockedWorkflowIncident();
+  const diagnostic = buildGhlRunDiagnostic({
+    run,
+    destination: destinationFixture({ workflowStartRequired: true }),
+    accountStatus: "active",
+    outbox,
+    sourceLead: sourceLeadFixture,
+    onboardingTestAttemptKeys: [],
+    onboardingTestAttemptId: null,
+  });
+  assert.equal(diagnostic.verdict.contactReceived, true);
+  assert.equal(diagnostic.verdict.canonical, false);
+
+  const classified = classifyGhlDelivery({
+    outbox,
+    diagnostic,
+    destinationState: "live",
+    accountStatus: "active",
+    now: FIXTURE_NOW,
+  });
+  assert.equal(classified.class, "contact_delivered_required_workflow_incomplete");
+  assert.deepEqual(classified.failedRequiredSteps, [
+    { stepType: "start_workflow", errorCode: "workflow_blocked", httpStatus: null },
+  ]);
+  assert.match(classified.code ?? "", /^workflow_/);
+});

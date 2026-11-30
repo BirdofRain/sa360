@@ -24,6 +24,7 @@ export const PRODUCTION_INTAKE_PROVIDERS = [
   "goat_leads",
   "manual_import",
   "google_sheets",
+  "sa360_hosted",
   "unknown",
 ] as const;
 

@@ -39,6 +39,8 @@ import { adminExternalWebhookNoticeDispatchRoutes } from "./routes/admin-externa
 import { adminGhlLeadNoticeDispatchRoutes } from "./routes/admin-ghl-lead-notice-dispatch.js";
 import { adminDeliveryDiagnosticsRoutes } from "./routes/admin-delivery-diagnostics.js";
 import { adminFunnelManagementRoutes } from "./routes/admin-funnel-management.js";
+import { adminNativeFunnelRoutes } from "./routes/admin-native-funnels.js";
+import { publicNativeFunnelRoutes } from "./routes/public-native-funnels.js";
 import { adminDeliveryHealthRoutes } from "./routes/admin-delivery-health.js";
 import { externalWebhookNoticeCallbackRoutes } from "./routes/external-webhook-notice-callbacks.js";
 import { clientSmsOptInRoutes } from "./routes/client-sms-opt-in.js";
@@ -198,6 +200,10 @@ export async function buildApp() {
   await app.register(adminDeliveryDiagnosticsRoutes, { prefix: "/admin/v1" });
   // Funnel management catalog. Exact-true flag stays off, so these routes do not read or plan.
   await app.register(adminFunnelManagementRoutes, { prefix: "/admin/v1" });
+  // Native funnel drafts. Exact-true flag stays off, so these routes do not read or write.
+  await app.register(adminNativeFunnelRoutes, { prefix: "/admin/v1" });
+  // Published native funnel read. A second exact-true flag, also off.
+  await app.register(publicNativeFunnelRoutes, { prefix: "/public/v1" });
   await app.register(externalWebhookNoticeCallbackRoutes);
   // Public GHL OAuth callback: GET /integrations/oauth/callback (alias: /integrations/ghl/oauth/callback)
   await app.register(integrationsGhlRoutes, { prefix: "/integrations" });

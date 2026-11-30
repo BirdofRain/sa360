@@ -455,6 +455,9 @@ enum SourceLeadProvider {
   goat_leads
   manual_import
   google_sheets
+  /// Funnel SA360 hosts itself (native_funnel_v1). SA360 is the provider, so
+  /// no external provider id or parent URL key is required for identity.
+  sa360_hosted
   unknown
 }
 
@@ -1249,6 +1252,9 @@ model SourceFunnel {
   leadTypeKey              String?
   /// Request-only registry links. Saving a binding does not confirm origin.
   clientCampaignSourceBindings ClientCampaignSourceBinding[]
+  /// Present only for `provider = sa360_hosted`. Holds the native route, copy,
+  /// and publish state. Intake, routing, and delivery do not read it.
+  nativeFunnel             NativeFunnel?
   createdAt                DateTime                       @default(now())
   updatedAt                DateTime                       @updatedAt
 
@@ -1272,6 +1278,94 @@ model SourceFunnelLeadTypeAudit {
   actor          String
   createdAt      DateTime @default(now())
 
+  @@index([sourceFunnelId, createdAt])
+}
+
+enum NativeFunnelLifecycle {
+  draft
+  published
+  archived
+}
+
+/// SA360-hosted funnel draft (`native_funnel_v1`).
+///
+/// One row per `SourceFunnel` with `provider = sa360_hosted`. `SourceFunnel.id`
+/// stays the canonical funnel identity; this row adds the native route, the
+/// editable copy, and publish state. Scheduling URL and CTA stay on
+/// `SourceFunnelOperatorSettings` (lal_funnel_operator_settings_v1) keyed by the
+/// same `sourceFunnelId`, so a duplicate gets its own scheduling row and can
+/// never inherit the original's. Aged Vet Leads copy stays on its own
+/// `landing_content_v1` document; this model never reads `AdminRuntimeSetting`.
+///
+/// Lead delivery is never turned on from here: `leadDeliveryEnabled` has no
+/// write path in this contract and routing does not read this table.
+model NativeFunnel {
+  id                           String                @id @default(cuid())
+  sourceFunnelId               String                @unique
+  sourceFunnel                 SourceFunnel          @relation(fields: [sourceFunnelId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  /// Immutable public route segment. `/f/{slug}` is unique across native funnels.
+  slug                         String                @unique
+  /// Operator-facing name. Renaming never changes the slug or the identity.
+  name                         String
+  /// Template reference. Validated against the native template allowlist.
+  templateKey                  String
+  lifecycle                    NativeFunnelLifecycle @default(draft)
+  /// Optimistic concurrency token. Every write sends the revision it read.
+  revision                     Int                   @default(1)
+  /// Structured plain-text content document. No HTML, script, or URL fields.
+  draftContent                 Json
+  draftUpdatedAt               DateTime?
+  /// Points at the immutable `NativeFunnelRevision` the public route serves.
+  publishedRevisionNumber      Int?
+  publishedAt                  DateTime?
+  /// Always false in this contract. Present so the public renderer can assert it.
+  leadDeliveryEnabled          Boolean               @default(false)
+  /// Provenance only. Never an attribution or routing input.
+  duplicatedFromSourceFunnelId String?
+  archivedAt                   DateTime?
+  createdAt                    DateTime              @default(now())
+  updatedAt                    DateTime              @updatedAt
+  revisions                    NativeFunnelRevision[]
+
+  @@index([lifecycle, updatedAt])
+}
+
+/// Immutable content revision for a native funnel.
+/// Rows are append-only: a publish, a draft save, and a restore each add a row
+/// and never rewrite one, so a published route always serves fixed content.
+model NativeFunnelRevision {
+  id             String       @id @default(cuid())
+  nativeFunnelId String
+  nativeFunnel   NativeFunnel @relation(fields: [nativeFunnelId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  revisionNumber Int
+  /// draft_save | publish | restore
+  kind           String
+  content        Json
+  note           String?
+  actor          String
+  /// Set when `kind = restore`: the revision whose content was restored.
+  restoredFrom   Int?
+  createdAt      DateTime     @default(now())
+
+  @@unique([nativeFunnelId, revisionNumber])
+  @@index([nativeFunnelId, createdAt])
+}
+
+/// Append-only evidence for native funnel changes.
+/// `sourceFunnelId` is not a foreign key, so a later registry delete cannot
+/// rewrite history. Audit rows never store the rejected text of a failed write.
+model NativeFunnelAudit {
+  id             String   @id @default(cuid())
+  sourceFunnelId String
+  nativeFunnelId String
+  action         String
+  actor          String
+  revision       Int
+  beforeJson     Json
+  afterJson      Json
+  createdAt      DateTime @default(now())
+
+  @@index([nativeFunnelId, createdAt])
   @@index([sourceFunnelId, createdAt])
 }
 

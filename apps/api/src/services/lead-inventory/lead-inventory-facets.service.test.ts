@@ -476,6 +476,8 @@ test("aggregate SQL uses active-holds CTE join and not correlated EXISTS", async
   assert.match(sql, /SELECT\s+DISTINCT/i);
   assert.match(sql, /LEFT\s+JOIN\s+active_holds/i);
   assert.match(sql, /active_hold\.item_id\s+IS\s+NOT\s+NULL/i);
+  assert.match(sql, /e\."receivedAt"\s+AS\s+first_sa360_entry_at/i);
+  assert.match(sql, /first_sa360_entry_at\s+<=/i);
   assert.match(
     sql,
     /status\s+IN\s*\(\s*'reserved'\s*,\s*'committed'\s*,\s*'delivering'\s*,\s*'review_required'\s*\)/i

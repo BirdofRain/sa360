@@ -91,6 +91,7 @@ describe("buyer CSV release recording", { skip: !runIntegration }, () => {
       sourceSystem: "csv_import" as const,
       sourceType: "bulk_import" as const,
       sourceLeadId: `relrec-${stamp}-${label}-${index}`,
+      receivedAt: new Date("2024-06-01T00:00:00.000Z"),
       rawPayloadJson: {},
       normalizedPayloadJson: {
         phoneE164: `+1555${String(index).padStart(7, "0")}`,

@@ -29,6 +29,13 @@ describe("inventory lifecycle aggregates", () => {
     assert.ok(result.metrics.every((metric) => metric.queryShape.queryType === "count"));
     assert.equal(calls.length, 6);
     assert.equal(result.metrics.find((row) => row.key === "inventoryTracked")?.value, 7);
+    const agedWhere = calls[3]?.where as {
+      sourceLeadEvent?: { receivedAt?: { lte?: Date } };
+    };
+    assert.equal(
+      agedWhere.sourceLeadEvent?.receivedAt?.lte?.toISOString(),
+      "2026-06-18T00:00:00.000Z"
+    );
   });
 
   it("marks a failed inventory count unavailable instead of fake 0", async () => {

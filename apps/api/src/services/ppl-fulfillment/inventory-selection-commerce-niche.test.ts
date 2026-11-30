@@ -26,6 +26,7 @@ type FakeItem = {
   inventoryLot: { supplierAccountId: string | null; status: string };
   sourceLeadEvent: {
     id: string;
+    receivedAt: Date;
     normalizedPayloadJson: unknown;
     enrichmentMetadataJson: unknown;
   };
@@ -53,6 +54,7 @@ function makeItem(input: {
     inventoryLot: { supplierAccountId: "supplier_ok", status: "active" },
     sourceLeadEvent: {
       id: `evt-${input.id}`,
+      receivedAt: daysAgo(61, input.evaluatedAt),
       normalizedPayloadJson: {
         contact: {
           first_name: "Ty",
@@ -262,6 +264,7 @@ test("canonical vet export accepts vet_fex inventory as one niche", async () => 
             sourceLeadEventId: "evt_1",
             leadInventoryItemId: "item_1",
             sourceLeadEvent: {
+              receivedAt: new Date("2024-01-01T00:00:00.000Z"),
               normalizedPayloadJson: {
                 contact: {
                   first_name: "Ada",
@@ -313,6 +316,7 @@ test("canonical vet export accepts vet_fex inventory as one niche", async () => 
             sourceLeadEventId: "evt_legacy",
             leadInventoryItemId: "item_legacy",
             sourceLeadEvent: {
+              receivedAt: new Date("2024-01-01T00:00:00.000Z"),
               normalizedPayloadJson: {
                 contact: {
                   first_name: "Ada",

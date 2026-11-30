@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, UserPlus, Users } from "lucide-react";
+import { ChevronRight, Megaphone, UserPlus, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
@@ -95,7 +95,11 @@ function NavRows({
   ));
 }
 
-export function SidebarNav({ navigation = "operator" }: { navigation?: "operator" | "workspace" }) {
+export function SidebarNav({
+  navigation = "operator",
+}: {
+  navigation?: "operator" | "workspace" | "marketing" | "workspace_marketing";
+}) {
   const pathname = usePathname();
   const canMutate = useAdminCocCanMutate();
   const showSupport = canMutate && isSupportTicketsEnabled();
@@ -118,6 +122,35 @@ export function SidebarNav({ navigation = "operator" }: { navigation?: "operator
   if (trackedPath !== pathname) {
     setTrackedPath(pathname);
     setOpen(adminSectionActive);
+  }
+  if (navigation === "marketing" || navigation === "workspace_marketing") {
+    const workspaceEnabled = isTeamWorkspaceEnabled();
+    return (
+      <nav className="mt-2 flex min-h-0 flex-1 flex-col overflow-y-auto px-2" aria-label="Main">
+        {navigation === "workspace_marketing" ? (
+          <>
+            <div className="px-2 pb-1 pt-2 text-[10px] uppercase tracking-wider text-slate-400">Team</div>
+            {workspaceEnabled ? (
+              <NavRow
+                href="/team-workspace"
+                label="Team Workspace"
+                icon={Users}
+                active={pathname === "/team-workspace" || pathname.startsWith("/team-workspace/")}
+              />
+            ) : (
+              <p className="px-2 py-2 text-sm text-slate-600">Team Workspace is turned off.</p>
+            )}
+          </>
+        ) : null}
+        <div className="px-2 pb-1 pt-2 text-[10px] uppercase tracking-wider text-slate-400">Marketing</div>
+        <NavRow
+          href="/marketing"
+          label="Marketing"
+          icon={Megaphone}
+          active={pathname === "/marketing" || pathname.startsWith("/marketing/")}
+        />
+      </nav>
+    );
   }
   if (navigation === "workspace") {
     const workspaceEnabled = isTeamWorkspaceEnabled();

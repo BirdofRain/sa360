@@ -457,3 +457,36 @@ test("workspace staff can open Team Workspace and cannot open the command center
   assertAllow(decision(AUTH_ADMIN, "/team-management"));
   assertRedirect(decision({ ...UNAUTH_ADMIN, staffAccess: "limited" }, "/team-management"), "/staff");
 });
+
+test("a marketing operator can open marketing documents and cannot open Admin C.O.C.", () => {
+  const marketing = { ...UNAUTH_ADMIN, staffAccess: "marketing" as const };
+  assertAllow(decision(marketing, "/marketing"));
+  assertAllow(decision(marketing, "/marketing/funnels"));
+  assertAllow(decision(marketing, "/marketing/landing"));
+  assertRedirect(decision(marketing, "/"), "/marketing");
+  assertRedirect(decision(marketing, "/clients"), "/marketing");
+  assertRedirect(decision(marketing, "/team-workspace"), "/marketing");
+  assertRedirect(decision(marketing, "/team-management"), "/marketing");
+  assertRedirect(decision(marketing, "/settings"), "/marketing");
+  assertRedirect(decision(marketing, "/flags"), "/marketing");
+  assertRedirect(decision(marketing, "/front-office"), "/marketing");
+  assert.deepEqual(decision(marketing, "/api/coc/orders", { method: "GET" }), { kind: "forbidden", surface: "api" });
+  assert.deepEqual(decision(marketing, "/api/admin/clients", { method: "POST" }), { kind: "forbidden", surface: "api" });
+  assert.deepEqual(decision(MARKETING, "/marketing"), { kind: "not-found" });
+  assert.deepEqual(
+    decision({ ...UNAUTH_ADMIN, adminSessionRole: "SA360_OBSERVER", staffAccess: "marketing" }, "/marketing"),
+    { kind: "forbidden", surface: "document" }
+  );
+
+  const both = { ...UNAUTH_ADMIN, staffAccess: "workspace_marketing" as const };
+  assertAllow(decision(both, "/team-workspace"));
+  assertAllow(decision(both, "/marketing"));
+  assertRedirect(decision(both, "/"), "/team-workspace");
+  assertRedirect(decision(both, "/clients"), "/team-workspace");
+  assertRedirect(decision(both, "/front-office"), "/team-workspace");
+  assert.deepEqual(decision(both, "/api/coc/orders", { method: "GET" }), { kind: "forbidden", surface: "api" });
+
+  const manager = { ...UNAUTH_ADMIN, staffAccess: "workspace" as const };
+  assertRedirect(decision(manager, "/marketing"), "/team-workspace");
+  assertAllow(decision({ ...UNAUTH_ADMIN, staffAccess: "admin" }, "/marketing"));
+});

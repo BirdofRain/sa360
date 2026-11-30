@@ -18,7 +18,7 @@ type DashboardShellProps = {
   description?: string;
   adminGateEnabled: boolean;
   sessionRole: AdminCocRole | null;
-  navigation?: "admin" | "observer" | "workspace";
+  navigation?: "admin" | "observer" | "workspace" | "marketing" | "workspace_marketing";
 };
 
 /**
@@ -34,7 +34,25 @@ export function DashboardShell({
   navigation = "admin",
 }: DashboardShellProps) {
   const readOnly = navigation === "observer" || sessionRole === ADMIN_COC_ROLE_OBSERVER;
+  const marketingOnly = navigation === "marketing";
+  const workspaceMarketing = navigation === "workspace_marketing";
   const workspaceOnly = navigation === "workspace";
+  const sidebarNavigation = marketingOnly
+    ? "marketing"
+    : workspaceMarketing
+      ? "workspace_marketing"
+      : workspaceOnly
+        ? "workspace"
+        : "operator";
+  const workspaceLabel = marketingOnly
+    ? "SA360 · Marketing"
+    : workspaceMarketing
+      ? "SA360 · Team and Marketing"
+      : workspaceOnly
+        ? "SA360 · Team Workspace"
+        : readOnly
+          ? "SA360 · Read-only Observer"
+          : "SA360 · Internal Admin";
   return (
     <AdminCocAccessProvider role={sessionRole}>
     <div className="flex h-screen min-h-screen w-full flex-col bg-slate-50 text-slate-900 md:flex-row">
@@ -54,12 +72,10 @@ export function DashboardShell({
         <div className="px-3 pb-2">
           <div className="rounded-md bg-slate-50 px-2.5 py-2">
             <div className="text-[10px] uppercase tracking-wider text-slate-400">Workspace</div>
-            <div className="text-xs font-medium text-slate-800">
-              {workspaceOnly ? "SA360 · Team Workspace" : readOnly ? "SA360 · Read-only Observer" : "SA360 · Internal Admin"}
-            </div>
+            <div className="text-xs font-medium text-slate-800">{workspaceLabel}</div>
           </div>
         </div>
-        <SidebarNav navigation={workspaceOnly ? "workspace" : "operator"} />
+        <SidebarNav navigation={sidebarNavigation} />
         <div className="mt-auto space-y-3 border-t border-slate-100 px-3 py-3">
           <AdminSessionFooter gateEnabled={adminGateEnabled} readOnly={readOnly} />
           <p className="text-[11px] leading-snug text-slate-500">
@@ -73,14 +89,14 @@ export function DashboardShell({
           Smart Agent 360 menu
         </summary>
         <div className="max-h-[70vh] overflow-auto border-t border-slate-100 pb-3">
-          <SidebarNav navigation={workspaceOnly ? "workspace" : "operator"} />
+          <SidebarNav navigation={sidebarNavigation} />
         </div>
       </details>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <DashboardHeader title={title} subtitle={description} />
         <main className="flex-1 overflow-auto p-3 sm:p-6">{children}</main>
       </div>
-      {readOnly || workspaceOnly ? null : <SupportTicketLauncher />}
+      {readOnly || workspaceOnly || marketingOnly || workspaceMarketing ? null : <SupportTicketLauncher />}
     </div>
     </AdminCocAccessProvider>
   );

@@ -26,7 +26,7 @@ export function useStaffCapabilitiesTestResult(value: StaffCapabilities | undefi
 }
 
 export function staffCapabilitiesFromTestDecision(
-  decision: StaffAdminCocDecision | "workspace"
+  decision: StaffAdminCocDecision | "workspace" | "marketing" | "workspace_marketing"
 ): StaffCapabilities {
   if (decision === "admin") {
     return { access: "admin", permissions: ["admin_coc"], staffPrincipalId: TEST_PRINCIPAL_ID };
@@ -37,6 +37,16 @@ export function staffCapabilitiesFromTestDecision(
       permissions: ["team_workspace", "team_manager"],
       staffPrincipalId: TEST_PRINCIPAL_ID,
     };
+  }
+  if (decision === "workspace_marketing") {
+    return {
+      access: "workspace_marketing",
+      permissions: ["team_workspace", "team_manager", "marketing_operator"],
+      staffPrincipalId: TEST_PRINCIPAL_ID,
+    };
+  }
+  if (decision === "marketing") {
+    return { access: "marketing", permissions: ["marketing_operator"], staffPrincipalId: TEST_PRINCIPAL_ID };
   }
   if (decision === "limited") {
     return { access: "limited", permissions: [], staffPrincipalId: TEST_PRINCIPAL_ID };

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { marketingOperatorApiAllowed, marketingOperatorPublishEnabled } from "@sa360/shared/marketing-operator-access";
 import { signStaffAssertion, STAFF_ASSERTION_HEADER, StaffAssertionError } from "@sa360/shared/staff-assertion";
 
 import type { AdminCocAccess } from "../admin-coc-session-guard.ts";
@@ -34,7 +35,13 @@ export function onboardingWriteAttributesStaff(method: string, path: string): bo
 export function namedStaffPrincipalId(access: AdminCocAccess): string | null {
   if (access.kind === "admin" && access.source === "staff") return access.staffPrincipalId;
   if (access.kind === "staff_workspace") return access.staffPrincipalId;
+  if (access.kind === "staff_marketing") return access.staffPrincipalId;
   return null;
+}
+
+/** Marketing calls carry the named principal. The admin key alone is not the actor. */
+export function marketingCallAttributesStaff(method: string, path: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  return marketingOperatorApiAllowed(method, path, { publishEnabled: marketingOperatorPublishEnabled(env) });
 }
 
 /**

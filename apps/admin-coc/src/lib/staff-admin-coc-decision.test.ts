@@ -96,8 +96,37 @@ test("capabilities fail closed unless the permission list matches the access lab
     "anonymous"
   );
   assert.deepEqual(classifyStaffCapabilitiesResponse(403, { ok: false }).access, "anonymous");
+  assert.equal(
+    classifyStaffCapabilitiesResponse(200, {
+      ok: true,
+      access: "marketing",
+      permissions: ["marketing_operator"],
+      staffPrincipalId: PRINCIPAL,
+    }).access,
+    "marketing"
+  );
+  assert.equal(
+    classifyStaffCapabilitiesResponse(200, {
+      ok: true,
+      access: "marketing",
+      permissions: ["marketing_operator", "admin_coc"],
+      staffPrincipalId: PRINCIPAL,
+    }).access,
+    "anonymous"
+  );
+  assert.equal(
+    classifyStaffCapabilitiesResponse(200, {
+      ok: true,
+      access: "workspace_marketing",
+      permissions: ["team_workspace", "marketing_operator"],
+      staffPrincipalId: PRINCIPAL,
+    }).access,
+    "workspace_marketing"
+  );
   assert.equal(staffCapabilitiesLandingPath("admin"), "/");
   assert.equal(staffCapabilitiesLandingPath("workspace"), "/team-workspace");
+  assert.equal(staffCapabilitiesLandingPath("workspace_marketing"), "/team-workspace");
+  assert.equal(staffCapabilitiesLandingPath("marketing"), "/marketing");
   assert.equal(staffCapabilitiesLandingPath("limited"), "/staff");
 });
 

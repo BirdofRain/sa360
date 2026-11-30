@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
   return finish(process.env, landing, outcome.sessionToken);
 }
 
-async function landingForNewSession(sessionToken: string): Promise<"/" | "/team-workspace" | "/staff"> {
+async function landingForNewSession(sessionToken: string): Promise<"/" | "/team-workspace" | "/marketing" | "/staff"> {
   const origin = readStaffAdminCocOrigin(
     process.env.SA360_API_INTERNAL_URL ?? process.env.NEXT_PUBLIC_SA360_API_BASE_URL
   );

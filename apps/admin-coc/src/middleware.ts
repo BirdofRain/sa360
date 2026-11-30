@@ -151,9 +151,13 @@ export async function middleware(request: NextRequest) {
   }
 }
 
-function staffAccessFromDecision(decision: StaffCapabilities["access"]): "admin" | "workspace" | "limited" | "none" {
+function staffAccessFromDecision(
+  decision: StaffCapabilities["access"]
+): "admin" | "workspace" | "workspace_marketing" | "marketing" | "limited" | "none" {
   if (decision === "admin") return "admin";
   if (decision === "workspace") return "workspace";
+  if (decision === "workspace_marketing") return "workspace_marketing";
+  if (decision === "marketing") return "marketing";
   if (decision === "limited") return "limited";
   return "none";
 }

@@ -16,7 +16,7 @@ export function DashboardChrome({
   children: ReactNode;
   adminGateEnabled: boolean;
   sessionRole: AdminCocRole | null;
-  navigation?: "admin" | "observer" | "workspace";
+  navigation?: "admin" | "observer" | "workspace" | "marketing" | "workspace_marketing";
 }) {
   const pathname = usePathname();
   const meta = resolvePageMeta(pathname);

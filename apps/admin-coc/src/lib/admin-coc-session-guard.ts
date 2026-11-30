@@ -44,17 +44,25 @@ export function useAdminCocTestSessionCookie(value: string | undefined): void {
 }
 
 /** Test-only staff grant decision. Production requests leave this unset and call the API. */
-export function useStaffAdminCocTestDecision(value: StaffAdminCocDecision | "workspace" | undefined): void {
+export function useStaffAdminCocTestDecision(
+  value: StaffAdminCocDecision | "workspace" | "marketing" | "workspace_marketing" | undefined
+): void {
   useStaffCapabilitiesTestResult(value === undefined ? undefined : staffCapabilitiesFromTestDecision(value));
 }
 
-export type StaffWorkspacePermission = Exclude<StaffCapability, "admin_coc">;
+export type StaffWorkspacePermission = "team_workspace" | "team_manager" | "team_operations";
 
 export type AdminCocAccess =
   | { kind: "admin"; source: "shared_password" }
   | { kind: "admin"; source: "staff"; staffPrincipalId: string }
   | { kind: "observer" }
-  | { kind: "staff_workspace"; permissions: readonly StaffWorkspacePermission[]; staffPrincipalId: string }
+  | {
+      kind: "staff_workspace";
+      permissions: readonly StaffWorkspacePermission[];
+      marketingOperator: boolean;
+      staffPrincipalId: string;
+    }
+  | { kind: "staff_marketing"; staffPrincipalId: string }
   | { kind: "staff_limited" }
   | { kind: "anonymous" };
 
@@ -71,12 +79,19 @@ export async function readAdminCocAccess(): Promise<AdminCocAccess> {
   if (staff.access === "admin" && staff.staffPrincipalId) {
     return { kind: "admin", source: "staff", staffPrincipalId: staff.staffPrincipalId };
   }
-  if (staff.access === "workspace" && staff.staffPrincipalId) {
+  if ((staff.access === "workspace" || staff.access === "workspace_marketing") && staff.staffPrincipalId) {
     return {
       kind: "staff_workspace",
-      permissions: staff.permissions.filter((permission): permission is StaffWorkspacePermission => permission !== "admin_coc"),
+      permissions: staff.permissions.filter(
+        (permission): permission is StaffWorkspacePermission =>
+          permission === "team_workspace" || permission === "team_manager" || permission === "team_operations"
+      ),
+      marketingOperator: staff.permissions.includes("marketing_operator"),
       staffPrincipalId: staff.staffPrincipalId,
     };
+  }
+  if (staff.access === "marketing" && staff.staffPrincipalId) {
+    return { kind: "staff_marketing", staffPrincipalId: staff.staffPrincipalId };
   }
   if (role === ADMIN_COC_ROLE_OBSERVER) return { kind: "observer" };
   if (staff.access === "limited") return { kind: "staff_limited" };
@@ -114,6 +129,7 @@ export async function requireAdminCocSession(): Promise<void> {
   const access = await readAdminCocAccess();
   if (access.kind === "admin" || access.kind === "observer") return;
   if (access.kind === "staff_workspace") redirect("/team-workspace");
+  if (access.kind === "staff_marketing") redirect("/marketing");
   if (access.kind === "staff_limited") redirect("/staff");
   redirect("/login");
 }
@@ -126,7 +142,7 @@ export async function requireStaffWorkspacePermission(permission: StaffWorkspace
   const access = await readAdminCocAccess();
   if (access.kind === "admin") return;
   if (access.kind === "staff_workspace" && access.permissions.includes(permission)) return;
-  if (access.kind === "staff_workspace") throw new AdminCocForbiddenError();
+  if (access.kind === "staff_workspace" || access.kind === "staff_marketing") throw new AdminCocForbiddenError();
   if (access.kind === "observer") throw new AdminCocForbiddenError();
   if (access.kind === "staff_limited") redirect("/staff");
   redirect("/login");
@@ -141,6 +157,24 @@ export async function requireStaffAdministrator(): Promise<{ staffPrincipalId: s
     throw new AdminCocForbiddenError();
   }
   return { staffPrincipalId: staff.staffPrincipalId };
+}
+
+/**
+ * Marketing operator or an administrator. Team Workspace access is not enough.
+ * A shared-password administrator has no individual principal id.
+ */
+export async function requireMarketingOperatorAccess(): Promise<{ staffPrincipalId: string | null }> {
+  const access = await readAdminCocAccess();
+  if (access.kind === "admin") {
+    return { staffPrincipalId: access.source === "staff" ? access.staffPrincipalId : null };
+  }
+  if (access.kind === "staff_marketing") return { staffPrincipalId: access.staffPrincipalId };
+  if (access.kind === "staff_workspace" && access.marketingOperator) {
+    return { staffPrincipalId: access.staffPrincipalId };
+  }
+  if (access.kind === "staff_workspace" || access.kind === "observer") throw new AdminCocForbiddenError();
+  if (access.kind === "staff_limited") redirect("/staff");
+  redirect("/login");
 }
 
 /** Read actions on the observer allowlist. Same gate as `requireAdminCocSession`. */
@@ -166,7 +200,7 @@ export async function unauthorizedAdminCocBffResponse(
   request?: Request
 ): Promise<Response | null> {
   const access = await readAdminCocAccess();
-  if (access.kind === "staff_limited" || access.kind === "staff_workspace") {
+  if (access.kind === "staff_limited" || access.kind === "staff_workspace" || access.kind === "staff_marketing") {
     return Response.json({ ok: false, error: ADMIN_COC_FORBIDDEN }, { status: 403 });
   }
   if (access.kind !== "admin" && access.kind !== "observer") {
@@ -215,7 +249,9 @@ export async function adminCocAdminApiUnauthorized(): Promise<{
   body: string;
 } | null> {
   const access = await readAdminCocAccess();
-  if (access.kind === "staff_workspace") return { ok: false, status: 403, body: ADMIN_COC_FORBIDDEN };
+  if (access.kind === "staff_workspace" || access.kind === "staff_marketing") {
+    return { ok: false, status: 403, body: ADMIN_COC_FORBIDDEN };
+  }
   if (access.kind === "admin" || access.kind === "observer") return null;
   return { ok: false, status: 401, body: ADMIN_COC_SIGN_IN_REQUIRED };
 }

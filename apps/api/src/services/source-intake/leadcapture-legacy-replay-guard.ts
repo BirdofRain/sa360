@@ -16,6 +16,11 @@
  * submissions by the same consumer on the same funnel and day collide. A
  * generated id therefore only collapses inside a bounded retry window; past it,
  * intake keeps today's behavior and records a separate lead.
+ *
+ * Inside the window that collision is not distinguishable from a retry, so a
+ * second genuine submission matching every hash input is collapsed and the
+ * lead is not recorded. That is why the guard stays off for any route whose
+ * forms do not send `lead_id` or `ref_id` until a provider id is configured.
  */
 
 const REPLAY_GUARD_FLAG = "SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD";
@@ -24,17 +29,17 @@ const REPLAY_WINDOW_FLAG = "SA360_LEADCAPTURE_LEGACY_REPLAY_WINDOW_SECONDS";
 /** Covers provider retry/backoff schedules without spanning a resubmission. */
 export const DEFAULT_LEGACY_REPLAY_WINDOW_SECONDS = 900;
 
-const DISABLED_VALUES = new Set(["off", "false", "0", "no"]);
+const ENABLED_VALUES = new Set(["true", "on", "1", "yes"]);
 
 /**
- * On unless explicitly disabled. The guard only ever withholds a second
- * insert, routing pass, and delivery schedule, so an unset environment keeps
- * the safer behavior and operators retain a kill switch.
+ * Off until explicitly enabled, so merging this changes no intake behavior
+ * anywhere the flag is unset. Rollout turns it on one environment at a time,
+ * starting with isolated staging, and clearing the flag is the rollback.
  */
 export function isLegacyReplayGuardEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = env[REPLAY_GUARD_FLAG]?.trim().toLowerCase() ?? "";
-  if (!raw) return true;
-  return !DISABLED_VALUES.has(raw);
+  if (!raw) return false;
+  return ENABLED_VALUES.has(raw);
 }
 
 export type LegacyReplayWindow = {

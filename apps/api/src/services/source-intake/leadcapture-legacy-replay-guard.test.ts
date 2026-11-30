@@ -13,24 +13,26 @@ function minutesBefore(minutes: number): Date {
   return new Date(NOW.getTime() - minutes * 60_000);
 }
 
-test("guard is on when the flag is unset", () => {
-  assert.equal(isLegacyReplayGuardEnabled({}), true);
-  assert.equal(isLegacyReplayGuardEnabled({ SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD: "" }), true);
+test("guard is off when the flag is unset, so merging changes no behavior", () => {
+  assert.equal(isLegacyReplayGuardEnabled({}), false);
+  assert.equal(isLegacyReplayGuardEnabled({ SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD: "" }), false);
+  assert.equal(isLegacyReplayGuardEnabled({ SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD: "   " }), false);
 });
 
-test("guard flag accepts the documented kill-switch values", () => {
-  for (const value of ["off", "OFF", "false", "0", "no", " off "]) {
-    assert.equal(
-      isLegacyReplayGuardEnabled({ SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD: value }),
-      false,
-      `expected ${JSON.stringify(value)} to disable the guard`
-    );
-  }
-  for (const value of ["on", "true", "1"]) {
+test("guard turns on only for an explicit opt-in value", () => {
+  for (const value of ["true", "TRUE", "on", "1", "yes", " on "]) {
     assert.equal(
       isLegacyReplayGuardEnabled({ SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD: value }),
       true,
-      `expected ${JSON.stringify(value)} to keep the guard on`
+      `expected ${JSON.stringify(value)} to enable the guard`
+    );
+  }
+  // Anything else stays off, including a value meant to disable it and a typo.
+  for (const value of ["off", "false", "0", "no", "enabled", "maybe"]) {
+    assert.equal(
+      isLegacyReplayGuardEnabled({ SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD: value }),
+      false,
+      `expected ${JSON.stringify(value)} to leave the guard off`
     );
   }
 });

@@ -93,7 +93,9 @@ describe("Legacy LeadCapture webhook retry replay", { skip: !runIntegration }, (
   });
 
   beforeEach(() => {
-    delete process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD;
+    // The guard ships off. Every replay assertion below therefore opts in
+    // explicitly, the same way an enabled environment would.
+    process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD = "true";
     delete process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_WINDOW_SECONDS;
   });
 
@@ -285,8 +287,8 @@ describe("Legacy LeadCapture webhook retry replay", { skip: !runIntegration }, (
     assert.equal(await countEvents(first.normalizedLeadUid), 2);
   });
 
-  it("reverts to pre-guard duplication when the kill switch is set", async () => {
-    process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD = "off";
+  it("keeps pre-guard duplication while the flag is unset", async () => {
+    delete process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD;
     const raw = loadFixture("leadcaptureio-webhook-sample-legacy.json");
     raw.sa360_route_key = routeKey;
     raw.lead_id = `lc_replay_killswitch_${stamp}`;
@@ -315,7 +317,7 @@ describe("Legacy LeadCapture webhook retry replay", { skip: !runIntegration }, (
      * act on. A provider lead_id would have been held at `duplicate_blocked`
      * instead; a synthesized one is not, so the retry scheduled delivery again.
      */
-    process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD = "off";
+    delete process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD;
     const raw = syntheticIdentityFormPost({
       sa360_route_key: routeKey,
       phone_number: `1941557${stamp.slice(-4)}`,
@@ -340,7 +342,7 @@ describe("Legacy LeadCapture webhook retry replay", { skip: !runIntegration }, (
     assert.equal(await countEvents(first.normalizedLeadUid), 2);
 
     // And with the guard on, the same retry schedules nothing further.
-    delete process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD;
+    process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD = "true";
     const guarded = await processLeadCaptureIoWebhookIntake({
       rawPayload: { ...raw },
       routeKeyFromPath: routeKey,

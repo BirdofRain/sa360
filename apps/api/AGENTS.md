@@ -24,6 +24,13 @@ ownership in `docs/development/PARALLEL_AGENT_WORK.md`.
   (`src/test/set-test-env.ts` + `src/lib/safe-test-database-url.ts`) **deletes any ambient
   `DATABASE_URL`** and only accepts `SA360_TEST_DATABASE_URL` when it is `localhost`/`127.0.0.1`
   and the DB name contains `test`. Remote URLs are rejected by design — never bypass this guard.
+- Before a Prisma-backed integration test, run
+  `pnpm --filter @sa360/api exec node --import tsx/esm src/scripts/preflight-test-database.ts`.
+  A non-empty `SA360_TEST_DATABASE_URL` is not enough: call `assertExplicitTestDatabaseTarget()`
+  after the bootstrap and before the first write. Do not invoke a test file with `node --test`
+  unless `src/test/set-test-env.ts` is imported first. Sourcing `.env` leaves `NODE_ENV=development`
+  and `DATABASE_URL` on the local dev database; Node's test worker then has no `--test` in
+  `process.argv`.
 - The environment's `.env` already sets `SA360_TEST_DATABASE_URL` and `SA360_TEST_REDIS_URL` to
   the local `sa360_test` DB and local Redis, so `pnpm --filter @sa360/api test` works out of the box.
 - Redis test connections are fail-fast by default (`SA360_REDIS_TEST_FAIL_FAST`), so a missing

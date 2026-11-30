@@ -55,29 +55,16 @@ export async function loadTeamWorkspaceClient(rawId: string): Promise<TeamWorksp
   }
 
   const setupEnabled = isNativeClientSetupEnabled();
-  const [
-    workspaceResult,
-    detail,
-    onboarding,
-    setupResult,
-    sourceResult,
-    sourceCampaignRequest,
-    ghlConfigurationRequest,
-    companySheetsConfigurationRequest,
-  ] = await Promise.all([
+  const [workspaceResult, detail, onboarding, setupResult, sourceResult] = await Promise.all([
     adminFetchJson<unknown>(`/admin/v1/team-workspace/clients/${encodeURIComponent(clientAccountId)}`),
     fetchAdminClientDetail(clientAccountId),
     fetchOnboardingSummary(clientAccountId),
     setupEnabled ? fetchAdminClientSetup(clientAccountId) : Promise.resolve(null),
     fetchAdminClientSourceFunnels(clientAccountId),
-    loadSourceCampaignRequestUnscoped(clientAccountId),
-    loadGhlConfigurationRequestUnscoped(clientAccountId),
-    loadCompanySheetsConfigurationRequestUnscoped(clientAccountId),
   ]);
 
   const workspace = narrowWorkspace(clientAccountId, workspaceResult);
   const onboardingSlice = narrowOnboarding(onboarding);
-  const sourceCampaignReviewPromise = loadSourceCampaignReview(clientAccountId, setupEnabled, setupResult);
   const assembled = assembleTeamWorkspaceDetail({
     clientAccountId,
     clients: [],
@@ -86,7 +73,22 @@ export async function loadTeamWorkspaceClient(rawId: string): Promise<TeamWorksp
     onboarding: onboardingSlice,
   });
   if (assembled.kind !== "ready") return assembled;
-  const sourceCampaignReview = await sourceCampaignReviewPromise;
+
+  const workspaceApiOff = workspace.availability === "disabled";
+  const [sourceCampaignReview, sourceCampaignRequest, ghlConfigurationRequest, companySheetsConfigurationRequest] =
+    await Promise.all([
+      loadSourceCampaignReview(clientAccountId, setupEnabled, setupResult),
+      workspaceApiOff
+        ? Promise.resolve(disabledSourceCampaignRequest("workspace_api"))
+        : loadSourceCampaignRequestUnscoped(clientAccountId),
+      workspaceApiOff
+        ? Promise.resolve(workspaceDisabledDestinationConfigurationRead("ghl"))
+        : loadGhlConfigurationRequestUnscoped(clientAccountId),
+      workspaceApiOff
+        ? Promise.resolve(workspaceDisabledDestinationConfigurationRead("sheets"))
+        : loadCompanySheetsConfigurationRequestUnscoped(clientAccountId),
+    ]);
+
   return {
     ...assembled,
     guide: {
@@ -101,11 +103,11 @@ export async function loadTeamWorkspaceClient(rawId: string): Promise<TeamWorksp
         destinations: workspace.availability === "ready" ? workspace.body.destinations : null,
         recordedSetup: workspace.availability === "ready" ? workspace.body.setupRequest : null,
         verification: onboardingSlice,
-        ghlConfigurationRequest: scopeGhlConfigurationRequest(workspace, ghlConfigurationRequest),
-        companySheetsConfigurationRequest: scopeCompanySheetsConfigurationRequest(workspace, companySheetsConfigurationRequest),
+        ghlConfigurationRequest,
+        companySheetsConfigurationRequest,
       }),
       sourceCampaignReview,
-      sourceCampaignRequest: scopeSourceCampaignRequest(workspace, sourceCampaignRequest),
+      sourceCampaignRequest,
     },
   };
 }
@@ -133,14 +135,12 @@ async function loadSourceCampaignRequestUnscoped(clientAccountId: string): Promi
   );
 }
 
-function scopeSourceCampaignRequest(
-  workspace: WorkspaceAvailability,
-  view: SourceCampaignRequestView
-): SourceCampaignRequestView {
-  if (workspace.availability === "disabled" && view.availability !== "disabled") {
-    return disabledSourceCampaignRequest("workspace_api");
-  }
-  return view;
+function workspaceDisabledDestinationConfigurationRead(kind: "ghl" | "sheets"): GuideDestinationRequestRead {
+  const label = kind === "ghl" ? "GoHighLevel" : "Company Sheets";
+  return {
+    availability: "disabled",
+    message: `Team Workspace is turned off on the API. The ${label} configuration request was not read, and it is not treated as saved.`,
+  };
 }
 
 async function loadGhlConfigurationRequestUnscoped(clientAccountId: string): Promise<GuideDestinationRequestRead> {
@@ -157,20 +157,6 @@ async function loadGhlConfigurationRequestUnscoped(clientAccountId: string): Pro
     request: head.configuration ? { requestId: head.configuration.requestId, revision: head.configuration.revision } : null,
     operational: { configured: head.destinationUpdatedAt !== null, deliveryActive: head.liveDestination },
   };
-}
-
-function scopeGhlConfigurationRequest(
-  workspace: WorkspaceAvailability,
-  read: GuideDestinationRequestRead
-): GuideDestinationRequestRead {
-  if (workspace.availability === "disabled" && read.availability !== "disabled") {
-    return {
-      availability: "disabled",
-      message:
-        "Team Workspace is turned off on the API. The GoHighLevel configuration request was not read, and it is not treated as saved.",
-    };
-  }
-  return read;
 }
 
 async function loadCompanySheetsConfigurationRequestUnscoped(clientAccountId: string): Promise<GuideDestinationRequestRead> {
@@ -190,20 +176,6 @@ async function loadCompanySheetsConfigurationRequestUnscoped(clientAccountId: st
       deliveryActive: head.operationalDestination.campaignDispatchEnabled || head.operationalDestination.agedDispatchEnabled,
     },
   };
-}
-
-function scopeCompanySheetsConfigurationRequest(
-  workspace: WorkspaceAvailability,
-  read: GuideDestinationRequestRead
-): GuideDestinationRequestRead {
-  if (workspace.availability === "disabled" && read.availability !== "disabled") {
-    return {
-      availability: "disabled",
-      message:
-        "Team Workspace is turned off on the API. The Company Sheets configuration request was not read, and it is not treated as saved.",
-    };
-  }
-  return read;
 }
 
 function parseJsonBody(body: string): unknown {

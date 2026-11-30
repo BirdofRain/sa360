@@ -7,7 +7,7 @@ export const LEAD_FULFILLMENT_MOCK_OVERVIEW: LeadFulfillmentOverviewData = {
     { key: "inventoryTracked", label: "Inventory tracked · all LeadInventoryItem rows", value: 412, availability: "ok", group: "inventory", hint: "Not the SourceLeadEvent intake count." },
     { key: "freshHold", label: "Fresh · LeadInventoryItem · 0–9 days · any status · HOLD", value: 40, availability: "ok", group: "inventory", hint: "Overlaps Blocked / Review when status is pending_review." },
     { key: "semiFreshHold", label: "Semi-Fresh · LeadInventoryItem · 10–29 days · any status · HOLD", value: 28, availability: "ok", group: "inventory", hint: "Overlaps Blocked / Review when status is pending_review." },
-    { key: "agedAvailable", label: "Aged available · status=available · ≥30 days · not excluded", value: 300, availability: "ok", group: "inventory", hint: "Not equivalent to recent intake." },
+    { key: "agedAvailable", label: "Aged available · ≥60 days in SA360 · status=available · priced age tier", value: 300, availability: "ok", group: "inventory", hint: "Uses first SA360 receipt for sale eligibility; original lead age remains the pricing/reporting timestamp." },
     { key: "reserved", label: "Reserved · status=reserved · any age", value: 22, availability: "ok", group: "inventory" },
     { key: "blockedReview", label: "Blocked / Review · status=pending_review · any age", value: 22, availability: "ok", group: "inventory", hint: "Overlaps Fresh and Semi-Fresh." },
     { key: "activeOrders", label: "Active priced orders", value: 18, availability: "ok", group: "fulfillment" },

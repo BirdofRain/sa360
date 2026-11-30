@@ -132,6 +132,7 @@ function candidate(partial: {
     inventoryLot: { supplierAccountId: null, status: "active" },
     sourceLeadEvent: {
       id: `evt-${partial.id}`,
+      receivedAt: new Date("2025-01-01T00:00:00.000Z"),
       normalizedPayloadJson: { lead_details: { consumer_age: "62" } },
       rawPayloadJson: {},
       enrichmentMetadataJson: {},

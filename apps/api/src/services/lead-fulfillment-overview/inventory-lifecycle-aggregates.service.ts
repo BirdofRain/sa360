@@ -5,6 +5,7 @@ import {
   FRESH_HOLD_MAX_DAYS_EXCLUSIVE,
   SEMI_FRESH_HOLD_MAX_DAYS_EXCLUSIVE,
 } from "../ppl-fulfillment/commerce-lifecycle.js";
+import { agedSaleSourceEventWhere } from "../ppl-fulfillment/aged-sale-eligibility.js";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -110,10 +111,19 @@ export async function loadInventoryLifecycleAggregates(
 
   const agedAvailable = await safeCount(
     "agedAvailable",
-    "Aged available · status=available · ≥30 days · not excluded",
+    "Aged available · ≥60 days in SA360 · status=available · priced age tier",
     countShape(
-      ["status = available", "commerceExcludedAt IS NULL", "generatedAt <= now()-30d"],
-      ["LeadInventoryItem_status_idx", "LeadInventoryItem_generatedAt_idx"]
+      [
+        "status = available",
+        "commerceExcludedAt IS NULL",
+        "generatedAt <= now()-30d",
+        "sourceLeadEvent.receivedAt <= now()-60d",
+      ],
+      [
+        "LeadInventoryItem_status_idx",
+        "LeadInventoryItem_generatedAt_idx",
+        "SourceLeadEvent_receivedAt_idx",
+      ]
     ),
     () =>
       db.leadInventoryItem.count({
@@ -121,6 +131,7 @@ export async function loadInventoryLifecycleAggregates(
           status: "available",
           commerceExcludedAt: null,
           generatedAt: { lte: semiCutoff },
+          sourceLeadEvent: agedSaleSourceEventWhere(evaluatedAt),
         },
       })
   );
@@ -146,7 +157,7 @@ export async function loadInventoryLifecycleAggregates(
   semiFreshHold.hint =
     "Population: LeadInventoryItem whose generatedAt is in the 10–29 UTC-day band, any status including pending_review and quarantined. Overlaps Blocked / Review when status is pending_review. Not sellable. Not equivalent to Aged available.";
   agedAvailable.hint =
-    "Population: LeadInventoryItem with status available, commerceExcludedAt null, and generatedAt at least 30 UTC days old. Not equivalent to recent intake (last 25 SourceLeadEvent rows) or to Fresh / Blocked counts.";
+    "Population: LeadInventoryItem with status available, commerceExcludedAt null, a priced generatedAt age tier, and at least 60 elapsed days since its linked SourceLeadEvent.receivedAt. generatedAt remains the original lead date; receivedAt is the SA360 intake clock.";
   reserved.hint =
     "Population: LeadInventoryItem with status reserved, any generatedAt age. Does not overlap Aged available.";
   blockedReview.hint =

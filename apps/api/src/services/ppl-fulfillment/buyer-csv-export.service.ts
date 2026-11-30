@@ -48,6 +48,7 @@ import {
   type CustomerNotificationView,
   type DeliveryReleaseNotifyDeps,
 } from "./delivery-release-notify.service.js";
+import { evaluateAgedSaleEligibility } from "./aged-sale-eligibility.js";
 
 export { buildOperatorBuyerCsvFilename as buildBuyerCsvFilename } from "./buyer-csv-filename.js";
 
@@ -186,6 +187,7 @@ export type BuyerCsvExportCommitResult =
         | "reviewed_price_required"
         | "union_price_invalid"
         | "union_delivered_age_mismatch"
+        | typeof BUYER_EXPORT_AGED_SALE_INTAKE_REQUIRED
         | typeof BUYER_EXPORT_AGE_REQUIRED
         | typeof BUYER_EXPORT_QUALITY_REQUIRED;
       details?: Record<string, unknown>;
@@ -199,6 +201,14 @@ export type BuyerCsvExportCommitResult =
  */
 export const BUYER_EXPORT_AGE_REQUIRED = "buyer_export_age_required";
 export const BUYER_EXPORT_QUALITY_REQUIRED = "buyer_export_quality_required";
+export const BUYER_EXPORT_AGED_SALE_INTAKE_REQUIRED =
+  "buyer_export_aged_sale_intake_required";
+
+export type BuyerExportAgedSaleIntakeViolationCounts = {
+  rowCount: number;
+  ineligibleCount: number;
+  missingTimestampCount: number;
+};
 
 export type BuyerExportQualityViolationCounts = {
   rowCount: number;
@@ -425,6 +435,7 @@ type ExportableAllocation = {
   sourceLeadEventId: string;
   leadInventoryItemId: string | null;
   sourceLeadEvent: {
+    receivedAt: Date;
     normalizedPayloadJson: Prisma.JsonValue;
     rawPayloadJson: Prisma.JsonValue;
     enrichmentMetadataJson: Prisma.JsonValue;
@@ -486,6 +497,7 @@ async function loadExportableAllocations(
       leadInventoryItemId: true,
       sourceLeadEvent: {
         select: {
+          receivedAt: true,
           normalizedPayloadJson: true,
           rawPayloadJson: true,
           enrichmentMetadataJson: true,
@@ -505,6 +517,37 @@ async function loadExportableAllocations(
   });
 
   return { order, allocations: allocations as ExportableAllocation[] };
+}
+
+function auditAgedSaleIntakeEligibility(
+  allocations: Array<{
+    sourceLeadEvent: { receivedAt: Date | null | undefined };
+  }>,
+  evaluatedAt: Date
+): BuyerExportAgedSaleIntakeViolationCounts {
+  const counts: BuyerExportAgedSaleIntakeViolationCounts = {
+    rowCount: allocations.length,
+    ineligibleCount: 0,
+    missingTimestampCount: 0,
+  };
+  for (const allocation of allocations) {
+    const result = evaluateAgedSaleEligibility({
+      firstSa360EntryAt: allocation.sourceLeadEvent.receivedAt,
+      evaluatedAt,
+    });
+    if (result.eligible) continue;
+    counts.ineligibleCount += 1;
+    if (result.reason === "first_sa360_entry_missing") {
+      counts.missingTimestampCount += 1;
+    }
+  }
+  return counts;
+}
+
+function hasAgedSaleIntakeViolation(
+  counts: BuyerExportAgedSaleIntakeViolationCounts
+): boolean {
+  return counts.ineligibleCount > 0;
 }
 
 /**
@@ -1022,6 +1065,14 @@ export async function previewBuyerCsvExport(
   }
 
   const evaluatedAt = new Date();
+  const intakeAudit = auditAgedSaleIntakeEligibility(allocations, evaluatedAt);
+  if (hasAgedSaleIntakeViolation(intakeAudit)) {
+    return {
+      ok: false,
+      code: BUYER_EXPORT_AGED_SALE_INTAKE_REQUIRED,
+      details: { ...intakeAudit },
+    };
+  }
   const built = buildCsvForActiveSchema(allocations, niche.nicheKey, evaluatedAt);
   if (built.rows.length !== allocations.length) {
     return {
@@ -1154,6 +1205,14 @@ export async function commitBuyerCsvExport(
     }
 
     const evaluatedAt = new Date();
+    const intakeAudit = auditAgedSaleIntakeEligibility(allocations, evaluatedAt);
+    if (hasAgedSaleIntakeViolation(intakeAudit)) {
+      return {
+        ok: false as const,
+        code: BUYER_EXPORT_AGED_SALE_INTAKE_REQUIRED,
+        details: { ...intakeAudit },
+      };
+    }
     const built = buildCsvForActiveSchema(allocations, niche.nicheKey, evaluatedAt);
     if (built.rows.length !== allocations.length) {
       return {
@@ -1328,6 +1387,7 @@ export type SpreadsheetDeliveryResult =
         | "idempotency_conflict"
         | "allocations_missing"
         | "release_row_count"
+        | typeof BUYER_EXPORT_AGED_SALE_INTAKE_REQUIRED
         | typeof BUYER_EXPORT_AGE_REQUIRED;
       details?: Record<string, unknown>;
     };
@@ -1470,7 +1530,19 @@ export async function markSpreadsheetDelivered(
       status: true,
       sourceLeadEventId: true,
       leadInventoryItemId: true,
-      sourceLeadEvent: { select: { normalizedPayloadJson: true } },
+      sourceLeadEvent: {
+        select: { receivedAt: true, normalizedPayloadJson: true },
+      },
+      leadInventoryItem: {
+        select: {
+          id: true,
+          generatedAt: true,
+          nicheKey: true,
+          status: true,
+          normalizedState: true,
+          metadataJson: true,
+        },
+      },
     },
   });
   if (allocations.length !== allocationIds.length) {
@@ -1482,6 +1554,17 @@ export async function markSpreadsheetDelivered(
   }
 
   const now = new Date();
+  const releaseIntakeAudit = auditAgedSaleIntakeEligibility(
+    allocations,
+    now
+  );
+  if (hasAgedSaleIntakeViolation(releaseIntakeAudit)) {
+    return {
+      ok: false,
+      code: BUYER_EXPORT_AGED_SALE_INTAKE_REQUIRED,
+      details: { ...releaseIntakeAudit },
+    };
+  }
   const deliveredBy = input.deliveredBy?.trim() || null;
   const evidence = {
     note: SPREADSHEET_DELIVERY_EVIDENCE_NOTE,

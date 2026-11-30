@@ -14,6 +14,7 @@ import {
 import { prisma as defaultPrisma } from "../../lib/db.js";
 import { listActiveAgeBandDefinitions } from "../../repositories/lead-inventory.repository.js";
 import { commerceNicheSqlPredicate } from "../commerce/commerce-niche-match.js";
+import { agedSaleFirstEntryCutoff } from "../ppl-fulfillment/aged-sale-eligibility.js";
 import {
   LEAD_INVENTORY_CLOCK_TOLERANCE_MS,
   LEAD_INVENTORY_DEFAULT_AGE_BAND_VERSION,
@@ -654,6 +655,7 @@ export async function rebuildLeadInventoryFacetSupplySnapshot(
     const ageBandKeys = new Set(ageBands.map((b) => b.key));
     const ageBandCase = buildAgeBandCaseSql(ageBands);
     const clockToleranceMs = LEAD_INVENTORY_CLOCK_TOLERANCE_MS;
+    const firstEntryCutoff = agedSaleFirstEntryCutoff(evaluatedAt);
 
     // SQL-side aggregate only. proof_lane from inventory sourceLane (clone-verified parity).
     // Runs outside the claim transaction — no session advisory lock is held.
@@ -699,6 +701,7 @@ export async function rebuildLeadInventoryFacetSupplySnapshot(
           i."expiredAt",
           i."commerceExcludedAt",
           i."generatedAt",
+          source_event."receivedAt" AS first_sa360_entry_at,
           i."fulfillmentCount",
           i."maxFulfillments",
           lot.status AS lot_status,
@@ -745,6 +748,8 @@ export async function rebuildLeadInventoryFacetSupplySnapshot(
             AND ("expiredAt" IS NULL OR "expiredAt" > ${evaluatedAt}::timestamptz)
             AND "generatedAt" IS NOT NULL
             AND "generatedAt" <= (${evaluatedAt}::timestamptz + (${clockToleranceMs}::double precision * INTERVAL '1 millisecond'))
+            AND ${firstEntryCutoff}::timestamptz IS NOT NULL
+            AND first_sa360_entry_at <= ${firstEntryCutoff}::timestamptz
             AND "fulfillmentCount" < "maxFulfillments"
             AND proof_status NOT IN ('REJECTED', 'PROOF_MISSING')
             AND (

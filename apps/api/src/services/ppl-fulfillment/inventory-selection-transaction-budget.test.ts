@@ -39,6 +39,7 @@ function makeItem(id: string, phone: string, evaluatedAt: Date) {
     inventoryLot: { supplierAccountId: "supplier_ok", status: "active" },
     sourceLeadEvent: {
       id: `evt-${id}`,
+      receivedAt: daysAgo(61, evaluatedAt),
       normalizedPayloadJson: {
         contact: {
           first_name: "Ty",
@@ -96,6 +97,7 @@ function buildFakeDb(input: {
             },
             rawPayloadJson: {},
             enrichmentMetadataJson: {},
+            receivedAt: daysAgo(61, new Date()),
           },
         ];
       }

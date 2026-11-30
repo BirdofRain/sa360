@@ -404,6 +404,8 @@ test("rebuild SQL path uses INSERT aggregate and inventory sourceLane proof_lane
   assert.ok(insertSql);
   assert.match(insertSql!, /LOWER\(TRIM\(BOTH FROM i\."sourceLane"\)\)/i);
   assert.match(insertSql!, /leadcapture_io/);
+  assert.match(insertSql!, /source_event\."receivedAt"\s+AS\s+first_sa360_entry_at/i);
+  assert.match(insertSql!, /first_sa360_entry_at\s+<=/i);
   assert.equal(/enrichmentMetadataJson/i.test(insertSql!), false);
   assert.equal(/findMany/i.test(insertSql!), false);
   assert.ok(sqlCalls.some((s) => s.includes("pg_try_advisory_xact_lock")));

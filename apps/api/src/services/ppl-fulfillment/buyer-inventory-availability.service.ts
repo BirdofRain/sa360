@@ -71,6 +71,10 @@ import {
   isItemExcludedByProtectedAgents,
   listActiveExclusions,
 } from "./protected-agent-exclusion.service.js";
+import {
+  agedSaleSourceEventWhere,
+  evaluateAgedSaleEligibility,
+} from "./aged-sale-eligibility.js";
 
 export const BUYER_INVENTORY_AVAILABILITY_POLICY = "buyer-inventory-availability-v1";
 export const BUYER_AVAILABILITY_PAGE_SIZE = 250;
@@ -205,6 +209,7 @@ export type BuyerInventoryAvailabilityReport = {
     currentBatchDuplicate: BuyerAvailabilityCounted;
     invalidIdentity: BuyerAvailabilityCounted;
     ageBucketMismatch: BuyerAvailabilityCounted;
+    intakeAgeIneligible: BuyerAvailabilityCounted;
     nameReviewFlagged: BuyerAvailabilityCounted;
   };
   provenance: {
@@ -312,6 +317,7 @@ type ScanRow = {
   inventoryLot: { supplierAccountId: string | null; status: string };
   sourceLeadEvent: {
     id: string;
+    receivedAt: Date;
     sourceProvider: SourceLeadProvider | string;
     sourceCampaignId: string | null;
     normalizedPayloadJson: Prisma.JsonValue;
@@ -478,7 +484,7 @@ function structuralWhere(
   );
 }
 
-function availableActiveWhere(
+function availableActiveBaseWhere(
   structural: Prisma.LeadInventoryItemWhereInput
 ): Prisma.LeadInventoryItemWhereInput {
   return andWhere(structural, {
@@ -486,6 +492,15 @@ function availableActiveWhere(
     commerceExcludedAt: null,
     inventoryLot: { status: "active" },
     sourceLeadEvent: companySheetsInternalPilotLeadExclusion(),
+  });
+}
+
+function availableActiveWhere(
+  structural: Prisma.LeadInventoryItemWhereInput,
+  evaluatedAt: Date
+): Prisma.LeadInventoryItemWhereInput {
+  return andWhere(availableActiveBaseWhere(structural), {
+    sourceLeadEvent: agedSaleSourceEventWhere(evaluatedAt),
   });
 }
 
@@ -659,7 +674,8 @@ async function lookupBuyerInventoryAvailabilityOnSnapshot(
   );
   const tierKeys = concreteAvailabilityTierKeys(buckets.keys);
   const structural = structuralWhere(nicheKey, queriedStates, buckets.keys, evaluatedAt);
-  const availableActive = availableActiveWhere(structural);
+  const availableActiveBase = availableActiveBaseWhere(structural);
+  const availableActive = availableActiveWhere(structural, evaluatedAt);
   const pool = withoutOpenAllocation(availableActive);
   // Null origin is selectable. SQL `<>` does not match NULL, so the null
   // branch is explicit. A stamp equal to this buyer stays out of classification
@@ -692,6 +708,11 @@ async function lookupBuyerInventoryAvailabilityOnSnapshot(
   // statements would not share this snapshot.
   const cohortRows = await db.leadInventoryItem.count({ where: structural });
   const availableActiveLot = await db.leadInventoryItem.count({ where: availableActive });
+  const intakeAgeIneligible = await db.leadInventoryItem.count({
+    where: andWhere(availableActiveBase, {
+      NOT: { sourceLeadEvent: agedSaleSourceEventWhere(evaluatedAt) },
+    }),
+  });
   const reserved = await db.leadInventoryItem.count({
     where: andWhere(structural, { status: "reserved" }),
   });
@@ -802,6 +823,7 @@ async function lookupBuyerInventoryAvailabilityOnSnapshot(
         sourceLeadEvent: {
           select: {
             id: true,
+            receivedAt: true,
             sourceProvider: true,
             sourceCampaignId: true,
             normalizedPayloadJson: true,
@@ -846,6 +868,14 @@ async function lookupBuyerInventoryAvailabilityOnSnapshot(
         row.inventoryLot.status !== "active" ||
         !isCanonicalUsStateCode(row.normalizedState)
       ) {
+        if (rowsClassified >= passLimit) break;
+        continue;
+      }
+      const agedSaleEligibility = evaluateAgedSaleEligibility({
+        firstSa360EntryAt: row.sourceLeadEvent.receivedAt,
+        evaluatedAt,
+      });
+      if (!agedSaleEligibility.eligible) {
         if (rowsClassified >= passLimit) break;
         continue;
       }
@@ -1081,6 +1111,7 @@ async function lookupBuyerInventoryAvailabilityOnSnapshot(
       currentBatchDuplicate: counted(currentBatchDuplicate, scanNode),
       invalidIdentity: counted(invalidIdentity, scanNode),
       ageBucketMismatch: counted(ageBucketMismatch, scanNode),
+      intakeAgeIneligible: counted(intakeAgeIneligible, "exact"),
       nameReviewFlagged: counted(nameReviewFlagged, scanNode),
     },
     provenance: {

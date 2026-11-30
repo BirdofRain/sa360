@@ -74,7 +74,10 @@ function fakePreviewDb(nicheKey: string) {
           status: "reserved",
           sourceLeadEventId: "evt_1",
           leadInventoryItemId: "item_1",
-          sourceLeadEvent: { normalizedPayloadJson: payload },
+          sourceLeadEvent: {
+            receivedAt: new Date("2024-01-01T00:00:00.000Z"),
+            normalizedPayloadJson: payload,
+          },
           leadInventoryItem: {
             id: "item_1",
             generatedAt: new Date("2024-06-15T00:00:00.000Z"),

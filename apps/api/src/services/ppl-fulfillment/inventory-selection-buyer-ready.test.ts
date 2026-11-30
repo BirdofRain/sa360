@@ -21,6 +21,7 @@ type FakeItem = {
   inventoryLot: { supplierAccountId: string | null; status: string };
   sourceLeadEvent: {
     id: string;
+    receivedAt: Date;
     sourceProvider?: string | null;
     sourceCampaignId?: string | null;
     normalizedPayloadJson: unknown;
@@ -71,6 +72,7 @@ function makeItem(input: {
     inventoryLot: { supplierAccountId: "supplier_ok", status: "active" },
     sourceLeadEvent: {
       id: `evt-${input.id}`,
+      receivedAt: daysAgo(61, input.evaluatedAt),
       sourceProvider: input.sourceProvider,
       sourceCampaignId: input.sourceCampaignId,
       normalizedPayloadJson: payload,

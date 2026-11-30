@@ -1,7 +1,7 @@
 # SA360 aged-sale 60-day policy audit
 
-Date: 2026-11-30  
-Sprint: LAL-2026-W49  
+Date: 2026-11-30
+Sprint: LAL-2026-W49
 Scope: read-only audit plus fail-closed enforcement; no production writes or migrations
 
 ## Executive decision

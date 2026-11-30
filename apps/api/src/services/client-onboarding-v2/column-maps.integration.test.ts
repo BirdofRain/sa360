@@ -691,6 +691,48 @@ describe("existing tab column maps", { skip: !runIntegration }, () => {
     assert.equal(stale.ok, false);
     if (stale.ok) return;
     assert.equal(stale.error, "revision_conflict");
+
+    const row = await db.clientSheetColumnMap.findUniqueOrThrow({ where: { id: draft.map.id } });
+    const storedAssignments = row.assignments as unknown as ColumnAssignment[];
+    const unchanged = await previewColumnMapDraft(
+      {
+        clientAccountId,
+        mapId: draft.map.id,
+        expectedRevision: published.map.revision,
+        assignments: storedAssignments,
+        previewToken: "preview_unchanged",
+      },
+      db
+    );
+    assert.equal(unchanged.ok, true);
+    if (!unchanged.ok) return;
+    assert.equal(unchanged.preview.configuration, "published_map");
+
+    const editedForPreview = storedAssignments.map((column) =>
+      column.sheetHeader.trim() === "Age/DOB"
+        ? { ...column, decision: "unmapped" as const, transform: "blank" as const, target: null }
+        : column
+    );
+    const override = await previewColumnMapDraft(
+      {
+        clientAccountId,
+        mapId: draft.map.id,
+        expectedRevision: published.map.revision,
+        assignments: editedForPreview,
+        previewToken: "preview_override",
+      },
+      db
+    );
+    assert.equal(override.ok, true);
+    if (!override.ok) return;
+    assert.equal(override.preview.configuration, "draft");
+    assert.equal(
+      override.preview.cells.find((cell) => cell.sheetHeader === "Age/DOB")?.outputValue,
+      ""
+    );
+    const stillPublished = await db.clientSheetColumnMap.findUniqueOrThrow({ where: { id: draft.map.id } });
+    assert.equal(stillPublished.status, "published");
+    assert.deepEqual(stillPublished.assignments, row.assignments);
   });
 
   it("publishes through the admin route with a controlled worksheet read and keeps a failed read as a draft", async () => {

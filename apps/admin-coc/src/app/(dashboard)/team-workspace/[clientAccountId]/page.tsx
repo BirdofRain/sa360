@@ -37,7 +37,11 @@ export default async function TeamWorkspaceClientPage({
       canPrepare: canMutate,
       canActivate: access.kind === "admin",
     };
-    const model = await loadTeamWorkspaceClient(clientAccountId);
+    const campaignManagerEnabled = isClientCampaignManagerEnabled();
+    const [model, campaignManager] = await Promise.all([
+      loadTeamWorkspaceClient(clientAccountId),
+      campaignManagerEnabled ? loadClientCampaignManager(clientAccountId) : Promise.resolve(null),
+    ]);
     if (model.kind === "disabled") return <TeamWorkspaceDisabled />;
     if (model.kind === "invalid_client") {
       return (
@@ -74,7 +78,6 @@ export default async function TeamWorkspaceClientPage({
         </div>
       );
     }
-    const campaignManager = isClientCampaignManagerEnabled() ? await loadClientCampaignManager(clientAccountId) : null;
     return (
       <div className="space-y-8">
         {campaignManager ? <CampaignManager clientAccountId={clientAccountId} model={campaignManager} canMutate={canMutate} /> : null}

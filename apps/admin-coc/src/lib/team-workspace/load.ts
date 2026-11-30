@@ -55,31 +55,38 @@ export async function loadTeamWorkspaceClient(rawId: string): Promise<TeamWorksp
   }
 
   const setupEnabled = isNativeClientSetupEnabled();
-  const [workspaceResult, detail, onboarding, list, setupResult, sourceResult] = await Promise.all([
+  const [
+    workspaceResult,
+    detail,
+    onboarding,
+    setupResult,
+    sourceResult,
+    sourceCampaignRequest,
+    ghlConfigurationRequest,
+    companySheetsConfigurationRequest,
+  ] = await Promise.all([
     adminFetchJson<unknown>(`/admin/v1/team-workspace/clients/${encodeURIComponent(clientAccountId)}`),
     fetchAdminClientDetail(clientAccountId),
     fetchOnboardingSummary(clientAccountId),
-    fetchAdminClients(),
     setupEnabled ? fetchAdminClientSetup(clientAccountId) : Promise.resolve(null),
     fetchAdminClientSourceFunnels(clientAccountId),
+    loadSourceCampaignRequestUnscoped(clientAccountId),
+    loadGhlConfigurationRequestUnscoped(clientAccountId),
+    loadCompanySheetsConfigurationRequestUnscoped(clientAccountId),
   ]);
 
   const workspace = narrowWorkspace(clientAccountId, workspaceResult);
   const onboardingSlice = narrowOnboarding(onboarding);
+  const sourceCampaignReviewPromise = loadSourceCampaignReview(clientAccountId, setupEnabled, setupResult);
   const assembled = assembleTeamWorkspaceDetail({
     clientAccountId,
-    clients: list.data ? projectClientOptions(list.data.items) : [],
+    clients: [],
     workspace,
     account: narrowAccount(detail.data?.item),
     onboarding: onboardingSlice,
   });
   if (assembled.kind !== "ready") return assembled;
-  const [sourceCampaignReview, sourceCampaignRequest, ghlConfigurationRequest, companySheetsConfigurationRequest] = await Promise.all([
-    loadSourceCampaignReview(clientAccountId, setupEnabled, setupResult),
-    loadSourceCampaignRequest(clientAccountId, workspace),
-    loadGhlConfigurationRequest(clientAccountId, workspace),
-    loadCompanySheetsConfigurationRequest(clientAccountId, workspace),
-  ]);
+  const sourceCampaignReview = await sourceCampaignReviewPromise;
   return {
     ...assembled,
     guide: {
@@ -94,13 +101,109 @@ export async function loadTeamWorkspaceClient(rawId: string): Promise<TeamWorksp
         destinations: workspace.availability === "ready" ? workspace.body.destinations : null,
         recordedSetup: workspace.availability === "ready" ? workspace.body.setupRequest : null,
         verification: onboardingSlice,
-        ghlConfigurationRequest,
-        companySheetsConfigurationRequest,
+        ghlConfigurationRequest: scopeGhlConfigurationRequest(workspace, ghlConfigurationRequest),
+        companySheetsConfigurationRequest: scopeCompanySheetsConfigurationRequest(workspace, companySheetsConfigurationRequest),
       }),
       sourceCampaignReview,
-      sourceCampaignRequest,
+      sourceCampaignRequest: scopeSourceCampaignRequest(workspace, sourceCampaignRequest),
     },
   };
+}
+
+async function loadSourceCampaignRequestUnscoped(clientAccountId: string): Promise<SourceCampaignRequestView> {
+  const blocked = sourceCampaignRequestBlockedReason();
+  if (blocked) return disabledSourceCampaignRequest(blocked);
+  const result = await adminFetchJson<unknown>(sourceCampaignRequestPath(clientAccountId));
+  if (!result.ok) {
+    const code = readAdminErrorCode(result.status, result.body);
+    if (code === "source_campaign_request_disabled" || code === "feature_disabled") {
+      return disabledSourceCampaignRequest("request_flag");
+    }
+    if (code === "team_workspace_disabled") return disabledSourceCampaignRequest("workspace_api");
+    return {
+      availability: "error",
+      message: "The source and campaign request could not be loaded. Nothing was submitted.",
+    };
+  }
+  return (
+    parseSourceCampaignRequestHead(result.data) ?? {
+      availability: "error",
+      message: "The source and campaign request could not be read. Nothing was submitted.",
+    }
+  );
+}
+
+function scopeSourceCampaignRequest(
+  workspace: WorkspaceAvailability,
+  view: SourceCampaignRequestView
+): SourceCampaignRequestView {
+  if (workspace.availability === "disabled" && view.availability !== "disabled") {
+    return disabledSourceCampaignRequest("workspace_api");
+  }
+  return view;
+}
+
+async function loadGhlConfigurationRequestUnscoped(clientAccountId: string): Promise<GuideDestinationRequestRead> {
+  const blocked = configurationGate("ghl");
+  if (blocked) return { availability: "disabled", message: blocked };
+  const response = await fetchAdminGhlDestinationConfiguration(clientAccountId);
+  if (!response.ok) return failedConfigurationRead("ghl", response.status, response.body);
+  const head = parseGhlConfigHead(response.data);
+  if (!head || head.clientAccountId !== clientAccountId) {
+    return failedConfigurationRead("ghl", 200, "");
+  }
+  return {
+    availability: "ready",
+    request: head.configuration ? { requestId: head.configuration.requestId, revision: head.configuration.revision } : null,
+    operational: { configured: head.destinationUpdatedAt !== null, deliveryActive: head.liveDestination },
+  };
+}
+
+function scopeGhlConfigurationRequest(
+  workspace: WorkspaceAvailability,
+  read: GuideDestinationRequestRead
+): GuideDestinationRequestRead {
+  if (workspace.availability === "disabled" && read.availability !== "disabled") {
+    return {
+      availability: "disabled",
+      message:
+        "Team Workspace is turned off on the API. The GoHighLevel configuration request was not read, and it is not treated as saved.",
+    };
+  }
+  return read;
+}
+
+async function loadCompanySheetsConfigurationRequestUnscoped(clientAccountId: string): Promise<GuideDestinationRequestRead> {
+  const blocked = configurationGate("sheets");
+  if (blocked) return { availability: "disabled", message: blocked };
+  const response = await fetchCompanySheetsDestinationConfiguration(clientAccountId);
+  if (!response.ok) return failedConfigurationRead("sheets", response.status, response.body);
+  const head = parseCompanySheetsConfigHead(response.data);
+  if (!head || head.clientAccountId !== clientAccountId) {
+    return failedConfigurationRead("sheets", 200, "");
+  }
+  return {
+    availability: "ready",
+    request: head.configuration ? { requestId: head.configuration.requestId, revision: head.configuration.revision } : null,
+    operational: {
+      configured: head.operationalDestination.exists,
+      deliveryActive: head.operationalDestination.campaignDispatchEnabled || head.operationalDestination.agedDispatchEnabled,
+    },
+  };
+}
+
+function scopeCompanySheetsConfigurationRequest(
+  workspace: WorkspaceAvailability,
+  read: GuideDestinationRequestRead
+): GuideDestinationRequestRead {
+  if (workspace.availability === "disabled" && read.availability !== "disabled") {
+    return {
+      availability: "disabled",
+      message:
+        "Team Workspace is turned off on the API. The Company Sheets configuration request was not read, and it is not treated as saved.",
+    };
+  }
+  return read;
 }
 
 function parseJsonBody(body: string): unknown {
@@ -156,83 +259,6 @@ function failedConfigurationRead(kind: "ghl" | "sheets", status: number, body: s
     availability: "unreadable",
     message: `The ${label} configuration request could not be read. It is not treated as saved.`,
   };
-}
-
-async function loadGhlConfigurationRequest(clientAccountId: string, workspace: WorkspaceAvailability): Promise<GuideDestinationRequestRead> {
-  const blocked = configurationGate("ghl");
-  if (blocked) return { availability: "disabled", message: blocked };
-  if (workspace.availability === "disabled") {
-    return {
-      availability: "disabled",
-      message: "Team Workspace is turned off on the API. The GoHighLevel configuration request was not read, and it is not treated as saved.",
-    };
-  }
-  const response = await fetchAdminGhlDestinationConfiguration(clientAccountId);
-  if (!response.ok) return failedConfigurationRead("ghl", response.status, response.body);
-  const head = parseGhlConfigHead(response.data);
-  if (!head || head.clientAccountId !== clientAccountId) {
-    return failedConfigurationRead("ghl", 200, "");
-  }
-  return {
-    availability: "ready",
-    request: head.configuration ? { requestId: head.configuration.requestId, revision: head.configuration.revision } : null,
-    operational: { configured: head.destinationUpdatedAt !== null, deliveryActive: head.liveDestination },
-  };
-}
-
-async function loadCompanySheetsConfigurationRequest(
-  clientAccountId: string,
-  workspace: WorkspaceAvailability
-): Promise<GuideDestinationRequestRead> {
-  const blocked = configurationGate("sheets");
-  if (blocked) return { availability: "disabled", message: blocked };
-  if (workspace.availability === "disabled") {
-    return {
-      availability: "disabled",
-      message: "Team Workspace is turned off on the API. The Company Sheets configuration request was not read, and it is not treated as saved.",
-    };
-  }
-  const response = await fetchCompanySheetsDestinationConfiguration(clientAccountId);
-  if (!response.ok) return failedConfigurationRead("sheets", response.status, response.body);
-  const head = parseCompanySheetsConfigHead(response.data);
-  if (!head || head.clientAccountId !== clientAccountId) {
-    return failedConfigurationRead("sheets", 200, "");
-  }
-  return {
-    availability: "ready",
-    request: head.configuration ? { requestId: head.configuration.requestId, revision: head.configuration.revision } : null,
-    operational: {
-      configured: head.operationalDestination.exists,
-      deliveryActive: head.operationalDestination.campaignDispatchEnabled || head.operationalDestination.agedDispatchEnabled,
-    },
-  };
-}
-
-async function loadSourceCampaignRequest(
-  clientAccountId: string,
-  workspace: WorkspaceAvailability
-): Promise<SourceCampaignRequestView> {
-  const blocked = sourceCampaignRequestBlockedReason();
-  if (blocked) return disabledSourceCampaignRequest(blocked);
-  if (workspace.availability === "disabled") return disabledSourceCampaignRequest("workspace_api");
-  const result = await adminFetchJson<unknown>(sourceCampaignRequestPath(clientAccountId));
-  if (!result.ok) {
-    const code = readAdminErrorCode(result.status, result.body);
-    if (code === "source_campaign_request_disabled" || code === "feature_disabled") {
-      return disabledSourceCampaignRequest("request_flag");
-    }
-    if (code === "team_workspace_disabled") return disabledSourceCampaignRequest("workspace_api");
-    return {
-      availability: "error",
-      message: "The source and campaign request could not be loaded. Nothing was submitted.",
-    };
-  }
-  return (
-    parseSourceCampaignRequestHead(result.data) ?? {
-      availability: "error",
-      message: "The source and campaign request could not be read. Nothing was submitted.",
-    }
-  );
 }
 
 const SETUP_STATUSES = new Set(["draft", "submitted", "needs_information", "setup_reviewed"]);

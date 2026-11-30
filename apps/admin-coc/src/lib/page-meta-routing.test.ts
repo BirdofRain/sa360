@@ -45,6 +45,11 @@ test("dashboard routes no longer fall through to Command Center", () => {
   }
 });
 
+test("resolvePageMeta names the funnel management briefing", () => {
+  assert.equal(resolvePageMeta("/marketing/funnels").title, "Funnel management");
+  assert.match(resolvePageMeta("/marketing/funnels").description ?? "", /held/i);
+});
+
 test("resolvePageMeta keeps the review route title after the sidebar link is removed", () => {
   assert.equal(resolvePageMeta("/review").title, "Review Queue");
 });

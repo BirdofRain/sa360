@@ -203,6 +203,13 @@ const routes: { prefix: string; meta: PageMeta }[] = [
     },
   },
   {
+    prefix: "/marketing/native-funnels",
+    meta: {
+      title: "Native funnels",
+      description: "Create, duplicate, and edit LAL-hosted funnel drafts.",
+    },
+  },
+  {
     prefix: "/marketing/funnels",
     meta: {
       title: "Funnel management",

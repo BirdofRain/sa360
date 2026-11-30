@@ -26,7 +26,7 @@ export type AgedSaleEligibilityResult =
     };
 
 /**
- * Earliest instant that inventory received by SA360 can be sold as aged inventory.
+ * Eligibility instant computed from the inventory item's linked SA360 receipt.
  *
  * This is elapsed-duration math, not a local-calendar calculation, so DST and
  * timezone offsets cannot move the exact boundary.
@@ -40,7 +40,7 @@ export function agedSaleEligibleAt(firstSa360EntryAt: Date): Date | null {
   return Number.isFinite(eligibleAt.getTime()) ? eligibleAt : null;
 }
 
-/** Latest first-entry timestamp eligible at one evaluation instant. */
+/** Latest linked-receipt timestamp eligible at one evaluation instant. */
 export function agedSaleFirstEntryCutoff(evaluatedAt: Date): Date | null {
   const evaluatedMs = evaluatedAt.getTime();
   if (!Number.isFinite(evaluatedMs)) return null;

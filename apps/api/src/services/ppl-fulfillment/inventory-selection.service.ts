@@ -162,7 +162,7 @@ export type PplExclusionCounts = {
   invalidIdentity: number;
   unavailableInventory: number;
   ageBucketMismatch: number;
-  /** Has not completed 60 elapsed days since verified first SA360 entry. */
+  /** Has not completed 60 elapsed days since the inventory item's linked SA360 receipt. */
   intakeAgeIneligible: number;
   commerceExcluded: number;
   /** Total buyer-ready rejections. The three consumer-age counters break this down. */

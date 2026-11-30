@@ -192,7 +192,7 @@ test("overview shows Unavailable instead of a fake 0 and scopes proof vs verific
         ],
         activity: [],
         campaignHelpText:
-          "Campaign leads are inventory-tracked from intake. Aged commerce eligibility starts after 60 elapsed days from first verified SA360 receipt; generatedAt remains the pricing/reporting timestamp.",
+          "Campaign leads are inventory-tracked from intake. Aged commerce eligibility starts after 60 elapsed days from the linked SA360 receipt; generatedAt remains the pricing/reporting timestamp.",
       }}
       dataSource="live"
       loadError={null}
@@ -209,6 +209,8 @@ test("overview shows Unavailable instead of a fake 0 and scopes proof vs verific
   assert.ok(screen.getByText("LeadCapture.io"));
   assert.ok(screen.getByText(/Aged commerce eligibility starts after 60 elapsed days/));
   assert.ok(screen.getByText(/Aged available is status available, at least 60 elapsed days/));
+  assert.ok(screen.getAllByText(/linked SA360 receipt/i).length >= 2);
+  assert.equal(screen.queryByText(/first.*SA360 receipt/i), null);
   assert.equal(screen.queryByText("Aged Available"), null);
   cleanup();
 });

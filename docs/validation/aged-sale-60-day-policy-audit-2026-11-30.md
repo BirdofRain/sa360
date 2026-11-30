@@ -7,9 +7,10 @@ Scope: read-only audit plus fail-closed enforcement; no production writes or mig
 ## Executive decision
 
 A lead may be sold as aged inventory only after **60 elapsed 24-hour days**
-from its verified first SA360 inventory intake. The authoritative clock for an
-inventory item is the immutable `SourceLeadEvent.receivedAt` reached through
-`LeadInventoryItem.sourceLeadEventId`.
+from the inventory item's linked SA360 receipt. The authoritative clock for an
+inventory item is the `SourceLeadEvent.receivedAt` reached through
+`LeadInventoryItem.sourceLeadEventId`; it is not claimed to be the
+identity-wide earliest receipt.
 
 `LeadInventoryItem.generatedAt` remains the original lead-generation timestamp.
 It still determines reporting age, commerce pricing tiers, and the buyer CSV
@@ -18,20 +19,21 @@ itself.
 
 ## Timestamp provenance
 
-| Intake path | First-SA360-entry source | Behavior |
+| Intake path | Linked SA360 receipt source | Behavior |
 | --- | --- | --- |
 | Normal webhook/campaign inventory | Linked `SourceLeadEvent.receivedAt` | Set when SA360 records the source event. |
 | Same-event retry | Existing linked event receipt | Clock does not move. |
 | Source-id or identity duplicate | Existing `LeadInventoryItem.sourceLeadEventId` | Inventory reuse does not repoint the item, so the clock does not reset. |
 | Admin aged CSV import | Import-created event receipt | Historical lead age does not bypass the 60-day SA360 hold. |
 | Aged master bulk CLI | `evaluatedAt` persisted as the import event receipt | Historical inventory begins its SA360 clock at the import run. |
-| Missing or invalid verified receipt | None usable | Fail closed. |
+| Missing or invalid linked receipt | None usable | Fail closed. |
 
-Known limitation: an earlier source event that never produced inventory and is
-not the event linked by the inventory item is not inferred through phone/email
-payload scans. Such inference would be expensive, could join unrelated people,
-and would silently backfill uncertain history. If the business requires the
-earliest event across all such records, add a dedicated nullable
+Known limitation: the linked receipt is not an identity-wide minimum. An
+earlier source event that never produced inventory and is not the event linked
+by the inventory item is not inferred through phone/email payload scans. Such
+inference would be expensive, could join unrelated people, and would silently
+backfill uncertain history. If the business requires the earliest event across
+all such records, add a dedicated nullable
 `firstSa360EntryAt` field through the Auth/Account migration lane and populate
 only verified rows.
 
@@ -45,7 +47,7 @@ only verified rows.
 | Different timezone offsets representing the same instant | Same result | Epoch-duration calculation; no local calendar or DST math. |
 | Missing/invalid receipt | Block | Fail closed; do not infer from `createdAt`, `updatedAt`, or `generatedAt`. |
 | Historical lead imported 10 days ago | Hold | Original generation date remains reporting/pricing data only. |
-| Duplicate/retry received yesterday for inventory first received 61 days ago | Eligible for this gate | Canonical linked event remains unchanged. |
+| Duplicate/retry received yesterday for inventory whose linked receipt is 61 days old | Eligible for this gate | Canonical linked event remains unchanged. |
 | Sold/committed inventory | Blocked by existing status/history gates | The new predicate does not weaken sold-lead exclusions. |
 | Prior delivery to the same buyer | Blocked by existing buyer fingerprint history | Buyer deduplication remains composed after the new gate. |
 | Protected agent or same-origin client | Blocked by existing protection gates | No protection was removed or redefined. |

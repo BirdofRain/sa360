@@ -63,7 +63,7 @@ describe("60-day aged-sale eligibility", () => {
     assert.equal(result.eligibleAt.getTime(), sameBoundaryInTokyo.getTime());
   });
 
-  it("fails closed when the verified first-entry timestamp is missing or invalid", () => {
+  it("fails closed when the linked-receipt timestamp is missing or invalid", () => {
     const missing = evaluateAgedSaleEligibility({
       firstSa360EntryAt: null,
       evaluatedAt: EVALUATED_AT,

@@ -265,7 +265,7 @@ test("an age that disappeared after preview fails the commit closed", async () =
   assert.deepEqual(reservedIds, [], "no partial reservation may remain");
 });
 
-test("reservation revalidates the 60-day first-intake boundary under lock", async () => {
+test("reservation revalidates the 60-day linked-receipt boundary under lock", async () => {
   const { result, reservedIds } = await commitWithPayloads({
     scanPayload: ELIGIBLE,
     lockedPayload: ELIGIBLE,

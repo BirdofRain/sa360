@@ -494,7 +494,7 @@ test("same-origin stamp is excluded and unrelated origin stays eligible", async 
   assert.equal(json.includes("normalizedPayloadJson"), false);
 });
 
-test("buyer availability applies the exact 60-day first-SA360-entry boundary", async () => {
+test("buyer availability applies the exact 60-day linked-receipt boundary", async () => {
   const { result } = await lookup([
     makeItem({
       id: "intake-59",

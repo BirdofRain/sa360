@@ -1,18 +1,17 @@
 # T2 toll-free SMS readiness
 
 This is an operator checklist for the SA360 delivery-notification SMS program.
-It does not purchase a number, change Twilio, submit toll-free verification, send
-an SMS, or turn a feature flag on.
+It does not purchase a number, change Twilio, resubmit toll-free verification,
+send an SMS, or turn a feature flag on.
 
 ## Number
 
 Life Agent Launch purchased one US toll-free number for this program:
 `(888) 409-5462`, E.164 `+18884095462`.
 
-Its Twilio compliance profile is complete. Toll-free verification has not been
-submitted. This repository does not store that number in `SA360_TWILIO_SMS_FROM`
-and does not call Twilio for it. Do not edit the number or its Twilio
-configuration from this change.
+Its Twilio toll-free verification is approved. This repository does not store
+that number in `SA360_TWILIO_SMS_FROM` and does not call Twilio for it. Do not
+edit the number or its Twilio configuration from this change.
 
 The intended Messaging Service name, when an operator creates it later in the
 Twilio console, is `SA360 Delivery Notifications`. Do not attach a Synthflow
@@ -86,7 +85,8 @@ Twilio's current toll-free verification article, including the apostrophe in
 These items are assumptions or public list prices, not evidence from this
 account's Twilio console or invoice:
 
-- A dedicated Messaging Service does not exist yet.
+- Toll-free verification is approved, but a dedicated Messaging Service still
+  has to be reviewed before live sends.
 - SA360 callback URLs are not configured on the purchased number.
 - Signed callback acceptance has not been proven against the live host.
 - Advanced Opt-Out was not changed. SA360 learns `STOP` from the inbound webhook
@@ -113,13 +113,11 @@ in production. This change does not set them.
 
 ## GO / NO-GO
 
-1. Toll-free verification submission: NO-GO. The number exists and its
-   compliance profile is complete, but the opt-in page is not deployed, the
-   Privacy Policy and Terms URLs are not configured, and a reviewer cannot yet
-   open the live unchecked form.
+1. Toll-free verification submission: DONE. Do not resubmit or edit the approved
+   profile from this repository.
 2. One internal SMS canary: NO-GO to execute. The isolation code can be tested
-   with mocks. A live send still needs verification Approved, a Messaging
-   Service that contains only `+18884095462`, callback URLs, legal URLs, one
-   sandbox recipient who confirmed through the link, and the canary variables
-   set for that one shot. Do not point callbacks at production before approval.
+   with mocks. A live send still needs a reviewed Messaging Service that
+   contains only `+18884095462`, callback URLs, legal URLs, one sandbox
+   recipient who confirmed through the link, and the canary variables set for
+   that one shot. Do not point callbacks at production before approval.
 3. Customer activation: NO-GO.

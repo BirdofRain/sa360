@@ -13,7 +13,7 @@ import {
 } from "./lead-proof-overview.present.js";
 
 const CAMPAIGN_HELP_TEXT =
-  "Campaign leads are inventory-tracked from intake. Fresh (0–9 UTC days, any status) and Blocked / Review (pending_review, any age) overlap. Recent intake is the latest 25 SourceLeadEvent rows and is not the Aged available count (status available, generatedAt at least 30 UTC days, not commerce-excluded). Timestamps below are UTC.";
+  "Campaign leads are inventory-tracked from intake. Fresh (0–9 UTC days, any status) and Blocked / Review (pending_review, any age) overlap. Recent intake is the latest 25 SourceLeadEvent rows and is not the Aged available count (status available, first verified SA360 receipt at least 60 elapsed days ago, not commerce-excluded; generatedAt remains the pricing/reporting timestamp). Timestamps below are UTC.";
 
 function metricToKpi(
   metric: OverviewCountMetric,

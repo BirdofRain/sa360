@@ -192,7 +192,7 @@ test("overview shows Unavailable instead of a fake 0 and scopes proof vs verific
         ],
         activity: [],
         campaignHelpText:
-          "Campaign leads are inventory-tracked from intake. Fresh and Semi-Fresh leads remain on HOLD and automatically enter aged commerce eligibility as their generated date crosses 30 days, subject to review and other eligibility rules.",
+          "Campaign leads are inventory-tracked from intake. Aged commerce eligibility starts after 60 elapsed days from first verified SA360 receipt; generatedAt remains the pricing/reporting timestamp.",
       }}
       dataSource="live"
       loadError={null}
@@ -207,6 +207,8 @@ test("overview shows Unavailable instead of a fake 0 and scopes proof vs verific
   assert.ok(screen.getAllByText("FRESH — HOLD").length >= 1);
   assert.ok(screen.getByText("Meta Lead Ads"));
   assert.ok(screen.getByText("LeadCapture.io"));
+  assert.ok(screen.getByText(/Aged commerce eligibility starts after 60 elapsed days/));
+  assert.ok(screen.getByText(/Aged available is status available, at least 60 elapsed days/));
   assert.equal(screen.queryByText("Aged Available"), null);
   cleanup();
 });

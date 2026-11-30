@@ -5,6 +5,12 @@ import { after, before, describe, it } from "node:test";
 import type { FastifyInstance } from "fastify";
 import Fastify from "fastify";
 
+type InjectResponse = {
+  statusCode: number;
+  body: string;
+  json(): unknown;
+};
+
 import { adminSourceFunnelSettingsRoutes } from "../../routes/admin-source-funnel-settings.js";
 import { publicFunnelOperatorSettingsRoutes } from "../../routes/public-funnel-operator-settings.js";
 import { prisma } from "../../lib/db.js";
@@ -46,13 +52,17 @@ describe("Source funnel operator settings", { skip: !runIntegration }, () => {
     await app.close();
   });
 
-  async function admin(method: "GET" | "PUT" | "POST", path: string, payload?: unknown) {
+  function admin(
+    method: "GET" | "PUT" | "POST",
+    path: string,
+    payload?: Record<string, unknown>
+  ): Promise<InjectResponse> {
     return app.inject({
       method,
       url: path,
       headers: { [HEADER]: ADMIN_KEY },
       payload,
-    });
+    }) as Promise<InjectResponse>;
   }
 
   it("saves draft, rejects http URL, publishes, exposes public read, and rolls back", async () => {
@@ -75,7 +85,7 @@ describe("Source funnel operator settings", { skip: !runIntegration }, () => {
       ctaEnabled: true,
       ctaLabel: "Schedule a call",
     });
-    assert.equal(saved.statusCode, 200, saved.body);
+    assert.equal(saved.statusCode, 200, String(saved.body));
     const savedBody = saved.json() as { settings: { revision: number; preview: { schedulingHost: string | null } } };
     assert.equal(savedBody.settings.revision, 2);
     assert.equal(savedBody.settings.preview.schedulingHost, "api.leadconnectorhq.com");

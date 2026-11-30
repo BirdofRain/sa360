@@ -78,3 +78,35 @@ under `apps/*` and `prisma/`.
   schema; dependent lanes then rebase onto updated `master` and re-run tests.
 - If a rerun against updated `master` fails, fix the root cause on the branch (never skip or
   weaken tests) before merging.
+
+## Test database preflight
+
+Every remaining sprint agent runs this before a Prisma-backed integration test or a local
+`prisma migrate deploy`:
+
+```bash
+pnpm --filter @sa360/api exec node --import tsx/esm src/scripts/preflight-test-database.ts
+```
+
+The command prints host, port, and database name only. It exits 0 when `SA360_TEST_DATABASE_URL`
+is a localhost database whose name contains `test`, and `DATABASE_URL` is unset, the same
+database, or the documented local dev database (`sa360` on `127.0.0.1`). It exits 1 when the
+explicit URL is missing or unsafe, when `DATABASE_URL` is remote, or when the two URLs name
+different local test databases.
+
+The Cloud Agent `.env` intentionally splits those URLs. That split is not permission to write
+through `DATABASE_URL`. API tests run only through `pnpm --filter @sa360/api test`, or with
+`--import ./src/test/set-test-env.ts` before any other import. A non-empty
+`SA360_TEST_DATABASE_URL` does not by itself authorize a suite. `set-test-env.ts` calls
+`installTestDatabaseUrlLock`, which replaces `DATABASE_URL` with the validated test URL.
+Write-capable tests then call `assertExplicitTestDatabaseTarget()` before the first Prisma
+write. The shared Prisma client does that itself when a Node test process has the explicit URL
+set, including a worker whose `NODE_ENV` is still `development`.
+
+`prisma migrate deploy` reads `DATABASE_URL`. Point that one command at the validated test URL
+for a test-database check. Do not run it against a remote host.
+
+W49 note: #387's operator-settings integration test still decides to run from a non-empty
+`SA360_TEST_DATABASE_URL` and writes `SourceFunnel` rows. Adopt the assertion on that branch
+before merge. #392 copies `assertExplicitTestDatabaseTarget` ahead of this landing; on rebase,
+keep one function and keep `preflightSprintTestDatabase`.

@@ -9,55 +9,37 @@
  * id. A retried form post with no provider `lead_id` therefore routes and
  * delivers a second time instead of being recognized as a duplicate.
  *
- * Identity precision decides how long a match can be trusted. A provider
- * `lead_id` names one submission for as long as the row exists. A generated id
- * is a content hash over route key + phone + email + submitted_at, and legacy
- * submitted_at can be synthesized from a date-only field, so two genuine
- * submissions by the same consumer on the same funnel and day collide. A
- * generated id therefore only collapses inside a bounded retry window; past it,
- * intake keeps today's behavior and records a separate lead.
+ * A retry is only collapsed when the provider named the submission. The
+ * provider's own documentation says every webhook payload carries a `lead_id`,
+ * that a retry and a manual resend send the same payload, and that the
+ * receiving end should deduplicate on `lead_id`. That identity is exact, so
+ * collapsing on it cannot discard a different submission.
  *
- * Inside the window that collision is not distinguishable from a retry, so a
- * second genuine submission matching every hash input is collapsed and the
- * lead is not recorded. That is why the guard stays off for any route whose
- * forms do not send `lead_id` or `ref_id` until a provider id is configured.
+ * A synthesized `gen-<hash>` identity is never collapsed. It hashes route key,
+ * phone, email, and a `submitted_at` that legacy intake can derive from a
+ * date-only field, so two genuine submissions by one consumer on one funnel and
+ * day produce the same hash. No time window fixes that: the provider retries
+ * across roughly two and a half hours (immediate, 1m, 5m, 30m, 2h) and a manual
+ * resend has no deadline, so any window wide enough to cover a retry is also
+ * wide enough to swallow a real second submission. A form that sends no
+ * provider id keeps today's behavior — one event per request, with the existing
+ * correlation check — and the fix for it is to configure the id at the
+ * provider, not to guess here.
  */
 
 const REPLAY_GUARD_FLAG = "SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD";
-const REPLAY_WINDOW_FLAG = "SA360_LEADCAPTURE_LEGACY_REPLAY_WINDOW_SECONDS";
-
-/** Covers provider retry/backoff schedules without spanning a resubmission. */
-export const DEFAULT_LEGACY_REPLAY_WINDOW_SECONDS = 900;
 
 const ENABLED_VALUES = new Set(["true", "on", "1", "yes"]);
 
 /**
  * Off until explicitly enabled, so merging this changes no intake behavior
  * anywhere the flag is unset. Rollout turns it on one environment at a time,
- * starting with isolated staging, and clearing the flag is the rollback.
+ * and clearing the flag is the rollback.
  */
 export function isLegacyReplayGuardEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = env[REPLAY_GUARD_FLAG]?.trim().toLowerCase() ?? "";
   if (!raw) return false;
   return ENABLED_VALUES.has(raw);
-}
-
-export type LegacyReplayWindow = {
-  seconds: number;
-  /** `invalid_env` keeps intake running on the default and asks the caller to log. */
-  source: "default" | "env" | "invalid_env";
-};
-
-export function resolveLegacyReplayWindow(
-  env: NodeJS.ProcessEnv = process.env
-): LegacyReplayWindow {
-  const raw = env[REPLAY_WINDOW_FLAG]?.trim() ?? "";
-  if (!raw) return { seconds: DEFAULT_LEGACY_REPLAY_WINDOW_SECONDS, source: "default" };
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    return { seconds: DEFAULT_LEGACY_REPLAY_WINDOW_SECONDS, source: "invalid_env" };
-  }
-  return { seconds: Math.floor(parsed), source: "env" };
 }
 
 export type LegacyIntakeIdentityOutcome =
@@ -72,8 +54,8 @@ export type LegacyIntakeIdentityReason =
   | "guard_disabled"
   | "no_existing_event"
   | "provider_source_lead_id"
-  | "generated_fingerprint_within_window"
-  | "generated_fingerprint_window_elapsed";
+  /** Synthesized identity: not exact enough to collapse, so a lead is recorded. */
+  | "synthesized_identity_not_collapsible";
 
 export type LegacyIntakeIdentityDecision = {
   outcome: LegacyIntakeIdentityOutcome;
@@ -81,7 +63,6 @@ export type LegacyIntakeIdentityDecision = {
 };
 
 export type LegacyIntakeExistingEvent = {
-  receivedAt: Date;
   normalized: boolean;
 };
 
@@ -90,8 +71,6 @@ export function decideLegacyIntakeIdentity(input: {
   /** True when SA360 synthesized the id rather than reading a provider `lead_id`. */
   sourceLeadIdGenerated: boolean;
   existing: LegacyIntakeExistingEvent | null;
-  now: Date;
-  windowSeconds: number;
 }): LegacyIntakeIdentityDecision {
   if (!input.guardEnabled) {
     return { outcome: "create_new", reason: "guard_disabled" };
@@ -99,29 +78,11 @@ export function decideLegacyIntakeIdentity(input: {
   if (!input.existing) {
     return { outcome: "create_new", reason: "no_existing_event" };
   }
-
-  let reason: LegacyIntakeIdentityReason;
-  if (!input.sourceLeadIdGenerated) {
-    reason = "provider_source_lead_id";
-  } else if (withinReplayWindow(input.existing.receivedAt, input.now, input.windowSeconds)) {
-    reason = "generated_fingerprint_within_window";
-  } else {
-    return { outcome: "create_new", reason: "generated_fingerprint_window_elapsed" };
+  if (input.sourceLeadIdGenerated) {
+    return { outcome: "create_new", reason: "synthesized_identity_not_collapsible" };
   }
-
   return {
     outcome: input.existing.normalized ? "replay_existing" : "resume_existing",
-    reason,
+    reason: "provider_source_lead_id",
   };
-}
-
-/**
- * A clock that moved backwards, or a stored receipt in the future, must not
- * widen the window, so the comparison uses absolute distance.
- */
-function withinReplayWindow(receivedAt: Date, now: Date, windowSeconds: number): boolean {
-  const receipt = receivedAt.getTime();
-  const current = now.getTime();
-  if (!Number.isFinite(receipt) || !Number.isFinite(current)) return false;
-  return Math.abs(current - receipt) <= windowSeconds * 1000;
 }

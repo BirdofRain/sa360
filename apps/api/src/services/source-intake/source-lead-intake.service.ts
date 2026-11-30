@@ -29,7 +29,6 @@ import { campaignAgeReferenceDate } from "../consumer-age/campaign-dob-age.js";
 import {
   decideLegacyIntakeIdentity,
   isLegacyReplayGuardEnabled,
-  resolveLegacyReplayWindow,
   type LegacyIntakeIdentityDecision,
 } from "./leadcapture-legacy-replay-guard.js";
 
@@ -152,13 +151,6 @@ export async function processLeadCaptureIoWebhookIntake(
 
   const env = input.env ?? process.env;
   const guardEnabled = isLegacyReplayGuardEnabled(env);
-  const replayWindow = resolveLegacyReplayWindow(env);
-  if (replayWindow.source === "invalid_env") {
-    logger.warn("source_intake.leadcapture.replay_window_invalid", {
-      flag: "SA360_LEADCAPTURE_LEGACY_REPLAY_WINDOW_SECONDS",
-      fallbackSeconds: replayWindow.seconds,
-    });
-  }
 
   // The claim serializes concurrent retries of one identity on an advisory
   // lock, so only the first of a burst inserts. The decision is captured here
@@ -189,12 +181,7 @@ export async function processLeadCaptureIoWebhookIntake(
       identityDecision = decideLegacyIntakeIdentity({
         guardEnabled,
         sourceLeadIdGenerated,
-        existing: {
-          receivedAt: existing.receivedAt,
-          normalized: existing.normalizedPayloadJson !== null,
-        },
-        now,
-        windowSeconds: replayWindow.seconds,
+        existing: { normalized: existing.normalizedPayloadJson !== null },
       });
       return identityDecision.outcome !== "create_new";
     }

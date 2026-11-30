@@ -139,14 +139,12 @@ describe("Legacy LeadCapture replay delivery-intent safety", { skip: !runIntegra
   beforeEach(() => {
     // Staging turns the guard on explicitly; it ships off.
     process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD = "true";
-    delete process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_WINDOW_SECONDS;
     outboundCalls = [];
   });
 
   after(async () => {
     globalThis.fetch = realFetch;
     delete process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD;
-    delete process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_WINDOW_SECONDS;
     const events = await db.sourceLeadEvent.findMany({
       where: { sourceRouteKey: routeKey },
       select: { id: true, sourceLeadUid: true },
@@ -277,53 +275,40 @@ describe("Legacy LeadCapture replay delivery-intent safety", { skip: !runIntegra
     assert.deepEqual(outboundCalls, [], "no outbound request may be attempted");
   });
 
-  it("a generated id retried inside the window yields one intent, and outside it yields two", async () => {
-    const destination = `loc_window_${stamp}`;
-    const inWindow = syntheticIdentityFormPost({
+  it("a form post with no provider id is recorded on every attempt", async () => {
+    // The provider retries across roughly two and a half hours and a manual
+    // resend has no deadline, so no time window separates a retry from a
+    // resubmission. A synthesized identity is therefore never collapsed: the
+    // route keeps its pre-guard behavior until a provider id is configured.
+    const destination = `loc_generated_${stamp}`;
+    const raw = syntheticIdentityFormPost({
       sa360_route_key: routeKey,
       phone_number: `1941554${stamp.slice(-4)}`,
-      email: `window.${stamp}@example.test`,
+      email: `generated.${stamp}@example.test`,
     });
 
-    const first = await processLeadCaptureIoWebhookIntake({ rawPayload: { ...inWindow }, routeKeyFromPath: routeKey, ...intakeDeps() });
+    const first = await processLeadCaptureIoWebhookIntake({ rawPayload: { ...raw }, routeKeyFromPath: routeKey, ...intakeDeps() });
     assert.equal(first.sourceLeadIdGenerated, true, "this post must have no provider id");
     await recordIntent(destination, first.sourceEventId);
 
-    const within = await processLeadCaptureIoWebhookIntake({ rawPayload: { ...inWindow }, routeKeyFromPath: routeKey, ...intakeDeps() });
-    assert.equal(within.duplicate, true);
-    assert.equal(within.replayReason, "generated_fingerprint_within_window");
-    assert.equal(within.sourceEventId, first.sourceEventId);
-    await recordIntent(destination, within.sourceEventId);
+    const second = await processLeadCaptureIoWebhookIntake({ rawPayload: { ...raw }, routeKeyFromPath: routeKey, ...intakeDeps() });
+    assert.equal(second.duplicate ?? false, false, "a synthesized identity is not reported as a replay");
+    assert.notEqual(second.sourceEventId, first.sourceEventId);
+    await recordIntent(destination, second.sourceEventId);
 
-    assert.equal(await eventCount(first.normalizedLeadUid), 1, "a retry inside the window must leave one lead");
-    const afterWindowRetries = await intentCount(destination);
-    assert.equal(afterWindowRetries, 1, "a retry inside the window must leave one delivery intent");
-
-    // Age the receipt past the 900s window, which is what a delayed retry sees.
-    await db.sourceLeadEvent.update({
-      where: { id: first.sourceEventId },
-      data: { receivedAt: new Date(Date.now() - 1_800_000) },
-    });
-
-    const elapsed = await processLeadCaptureIoWebhookIntake({ rawPayload: { ...inWindow }, routeKeyFromPath: routeKey, ...intakeDeps() });
-    assert.equal(elapsed.duplicate ?? false, false, "past the window intake keeps its pre-guard behavior");
-    assert.notEqual(elapsed.sourceEventId, first.sourceEventId);
-    await recordIntent(destination, elapsed.sourceEventId);
-
-    assert.equal(await eventCount(first.normalizedLeadUid), 2, "past the window a second lead is recorded");
-    assert.equal(await intentCount(destination), 2, "past the window a second delivery intent is recorded");
+    assert.equal(await eventCount(first.normalizedLeadUid), 2);
+    assert.equal(await intentCount(destination), 2);
     assert.deepEqual(outboundCalls, [], "no outbound request may be attempted");
   });
 
   /**
-   * The cost of the window, stated as a test rather than a caveat. A `gen-` id
-   * hashes route key, phone, email, and submitted_at, and legacy submitted_at
-   * can be day-precision, so two genuine submissions with the same contact
-   * details on one funnel and day are not distinguishable from a retry. Inside
-   * the window the second one is discarded. This is why the guard stays off for
-   * routes whose forms send no `lead_id`.
+   * The case R01 flagged, now asserted as a requirement rather than a caveat. A
+   * `gen-` id hashes route key, phone, email, and submitted_at, and legacy
+   * submitted_at can be day-precision, so two genuine submissions sharing those
+   * inputs produce one hash. Both leads must still be recorded and both must
+   * reach the destination.
    */
-  it("two genuine submissions sharing every hash input collapse inside the window", async () => {
+  it("two genuine submissions sharing every hash input are both recorded", async () => {
     const destination = `loc_shared_${stamp}`;
     const shared = {
       sa360_route_key: routeKey,
@@ -339,16 +324,60 @@ describe("Legacy LeadCapture replay delivery-intent safety", { skip: !runIntegra
     assert.equal(first.sourceLeadIdGenerated, true);
     const second = await processLeadCaptureIoWebhookIntake({ rawPayload: { ...secondSubmission }, routeKeyFromPath: routeKey, ...intakeDeps() });
 
-    assert.equal(second.duplicate, true, "the distinct submission is treated as a retry");
-    assert.equal(second.sourceEventId, first.sourceEventId);
-    assert.equal(await eventCount(first.normalizedLeadUid), 1, "the second genuine submission is not recorded");
+    assert.equal(second.duplicate ?? false, false, "a distinct submission must not be treated as a retry");
+    assert.notEqual(second.sourceEventId, first.sourceEventId);
+    assert.equal(await eventCount(first.normalizedLeadUid), 2, "both people must be recorded");
     await recordIntent(destination, first.sourceEventId);
     await recordIntent(destination, second.sourceEventId);
-    assert.equal(await intentCount(destination), 1, "the destination hears about one of the two people");
+    assert.equal(await intentCount(destination), 2, "the destination hears about both people");
 
-    const stored = await db.sourceLeadEvent.findUniqueOrThrow({ where: { id: first.sourceEventId } });
-    const storedRaw = stored.rawPayloadJson as Record<string, unknown> | null;
-    assert.equal(storedRaw?.first_name, "Dana", "the stored lead is the first submission; the second is lost");
+    const storedFirst = await db.sourceLeadEvent.findUniqueOrThrow({ where: { id: first.sourceEventId } });
+    const storedSecond = await db.sourceLeadEvent.findUniqueOrThrow({ where: { id: second.sourceEventId } });
+    assert.equal((storedFirst.rawPayloadJson as Record<string, unknown>)?.first_name, "Dana");
+    assert.equal((storedSecond.rawPayloadJson as Record<string, unknown>)?.first_name, "Jordan");
+    assert.deepEqual(outboundCalls, [], "no outbound request may be attempted");
+  });
+
+  /**
+   * The same-day pair above, but with the provider id the rollout requires. Two
+   * submissions carry two ids, so collapsing on the provider id cannot lose a
+   * lead, while a retry of either id still collapses to its own event.
+   */
+  it("a provider id separates same-day submissions and still collapses their retries", async () => {
+    const destination = `loc_provider_sameday_${stamp}`;
+    const base = {
+      sa360_route_key: routeKey,
+      phone: `1941557${stamp.slice(-4)}`,
+      email: `sameday.${stamp}@example.test`,
+      submitted_at: "2026-11-30",
+    };
+    const dana = { ...loadFixture("leadcaptureio-webhook-sample-legacy.json"), ...base, first_name: "Dana", lead_id: `lc_sameday_a_${stamp}` };
+    const jordan = { ...loadFixture("leadcaptureio-webhook-sample-legacy.json"), ...base, first_name: "Jordan", lead_id: `lc_sameday_b_${stamp}` };
+
+    const firstDana = await processLeadCaptureIoWebhookIntake({ rawPayload: { ...dana }, ...intakeDeps() });
+    assert.equal(firstDana.sourceLeadIdGenerated, false, "this post must carry a provider id");
+    await recordIntent(destination, firstDana.sourceEventId);
+
+    const firstJordan = await processLeadCaptureIoWebhookIntake({ rawPayload: { ...jordan }, ...intakeDeps() });
+    assert.equal(firstJordan.duplicate ?? false, false, "a second provider id is a second lead");
+    assert.notEqual(firstJordan.sourceEventId, firstDana.sourceEventId);
+    await recordIntent(destination, firstJordan.sourceEventId);
+
+    // A retry of each submission collapses onto its own event, not the other's.
+    const retryDana = await processLeadCaptureIoWebhookIntake({ rawPayload: { ...dana }, ...intakeDeps() });
+    assert.equal(retryDana.duplicate, true);
+    assert.equal(retryDana.replayReason, "provider_source_lead_id");
+    assert.equal(retryDana.sourceEventId, firstDana.sourceEventId);
+    await recordIntent(destination, retryDana.sourceEventId);
+
+    const retryJordan = await processLeadCaptureIoWebhookIntake({ rawPayload: { ...jordan }, ...intakeDeps() });
+    assert.equal(retryJordan.sourceEventId, firstJordan.sourceEventId);
+    await recordIntent(destination, retryJordan.sourceEventId);
+
+    // Two provider ids mean two canonical identities, so each is counted on its own.
+    assert.equal(await eventCount(firstDana.normalizedLeadUid), 1, "Dana's retries left one lead");
+    assert.equal(await eventCount(firstJordan.normalizedLeadUid), 1, "Jordan's retries left one lead");
+    assert.equal(await intentCount(destination), 2, "two people, two delivery intents");
     assert.deepEqual(outboundCalls, [], "no outbound request may be attempted");
   });
 });

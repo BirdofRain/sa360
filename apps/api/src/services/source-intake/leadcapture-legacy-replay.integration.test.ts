@@ -96,7 +96,6 @@ describe("Legacy LeadCapture webhook retry replay", { skip: !runIntegration }, (
     // The guard ships off. Every replay assertion below therefore opts in
     // explicitly, the same way an enabled environment would.
     process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD = "true";
-    delete process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_WINDOW_SECONDS;
   });
 
   after(async () => {
@@ -119,7 +118,6 @@ describe("Legacy LeadCapture webhook retry replay", { skip: !runIntegration }, (
     await db.clientAccount.deleteMany({ where: { clientAccountId } });
     await db?.$disconnect();
     delete process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD;
-    delete process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_WINDOW_SECONDS;
   });
 
   async function countEvents(sourceLeadUid: string): Promise<number> {
@@ -162,10 +160,9 @@ describe("Legacy LeadCapture webhook retry replay", { skip: !runIntegration }, (
     assert.equal(await countRoutingPasses(first.normalizedLeadUid), 1);
   });
 
-  it("collapses a retry of a form post whose identity SA360 synthesized", async () => {
-    // The exposed case: evaluateSourceLeadEventCorrelation returns early for a
-    // generated id, so without the guard the retry stays `routing_matched` and
-    // schedules delivery a second time.
+  it("never collapses a form post whose identity SA360 synthesized", async () => {
+    // A synthesized id is a content hash, so it cannot distinguish a retry from
+    // a second genuine submission. Intake records the lead rather than guess.
     const raw = syntheticIdentityFormPost({
       sa360_route_key: routeKey,
       phone_number: `1941555${stamp.slice(-4)}`,
@@ -186,11 +183,9 @@ describe("Legacy LeadCapture webhook retry replay", { skip: !runIntegration }, (
       ...intakeDeps(),
     });
 
-    assert.equal(second.duplicate, true);
-    assert.equal(second.replayReason, "generated_fingerprint_within_window");
-    assert.equal(second.sourceEventId, first.sourceEventId);
-    assert.equal(await countEvents(first.normalizedLeadUid), 1);
-    assert.equal(await countRoutingPasses(first.normalizedLeadUid), 1);
+    assert.notEqual(second.duplicate, true);
+    assert.notEqual(second.sourceEventId, first.sourceEventId);
+    assert.equal(await countEvents(first.normalizedLeadUid), 2);
 
     // The surviving lead must not be poisoned into a duplicate hold by its own retry.
     const stored = await db.sourceLeadEvent.findUniqueOrThrow({
@@ -262,8 +257,7 @@ describe("Legacy LeadCapture webhook retry replay", { skip: !runIntegration }, (
     );
   });
 
-  it("records a separate lead when a generated fingerprint recurs after the window", async () => {
-    process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_WINDOW_SECONDS = "0";
+  it("records a separate lead when a generated fingerprint recurs", async () => {
     const raw = syntheticIdentityFormPost({
       sa360_route_key: routeKey,
       phone_number: `1941556${stamp.slice(-4)}`,
@@ -309,13 +303,15 @@ describe("Legacy LeadCapture webhook retry replay", { skip: !runIntegration }, (
     assert.equal(second.status, "duplicate_blocked");
   });
 
-  it("shows the pre-guard exposure: a synthesized identity retried twice both reached routing_matched", async () => {
+  it("leaves a form with no provider id exposed to retry duplication, guard on or off", async () => {
     /**
-     * With the guard off, both the original and the retry settle at
-     * `routing_matched`, which is the exact status recordExternalWebhookAttempt,
-     * recordGhlAssociationDispatchOutbox, and recordCompanySheetsCampaignIntent
-     * act on. A provider lead_id would have been held at `duplicate_blocked`
-     * instead; a synthesized one is not, so the retry scheduled delivery again.
+     * The exposure the guard does not close. Both the original and the retry
+     * settle at `routing_matched`, which is the exact status
+     * recordExternalWebhookAttempt, recordGhlAssociationDispatchOutbox, and
+     * recordCompanySheetsCampaignIntent act on, so the retry schedules delivery
+     * again. Turning the guard on changes nothing here, because a synthesized
+     * identity cannot be told apart from a second genuine submission. The fix
+     * is a provider `lead_id` on the form, asserted by the first test above.
      */
     delete process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD;
     const raw = syntheticIdentityFormPost({
@@ -341,15 +337,15 @@ describe("Legacy LeadCapture webhook retry replay", { skip: !runIntegration }, (
     assert.equal(second.status, "routing_matched");
     assert.equal(await countEvents(first.normalizedLeadUid), 2);
 
-    // And with the guard on, the same retry schedules nothing further.
+    // Enabling the guard neither collapses this retry nor loses a lead.
     process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD = "true";
     const guarded = await processLeadCaptureIoWebhookIntake({
       rawPayload: { ...raw },
       routeKeyFromPath: routeKey,
       ...intakeDeps(),
     });
-    assert.equal(guarded.duplicate, true);
-    assert.equal(await countEvents(first.normalizedLeadUid), 2);
+    assert.equal(guarded.duplicate ?? false, false);
+    assert.equal(await countEvents(first.normalizedLeadUid), 3);
   });
 
   it("replays an unmatched lead into the same review row", async () => {

@@ -58,6 +58,7 @@ import type { LifecycleEventNameInternal } from "../../schemas/lifecycle-event-n
 import {
   deriveLiveCanaryRunStatus,
   getLiveCanaryStepRequirementFlags,
+  incompleteRequiredSteps,
   isRequiredDeliveryPathComplete,
   liveCanaryRunSummaryForStatus,
 } from "./ghl-live-canary-step-requirements.js";
@@ -1782,7 +1783,11 @@ export async function executeLiveCanaryGhlSteps(
 
   const summary = duplicateTargetsBlocked
     ? workflowBlockReason ?? "Duplicate custom field targets blocked workflow enrollment."
-    : liveCanaryRunSummaryForStatus(runStatus, requiredPathComplete);
+    : liveCanaryRunSummaryForStatus(
+        runStatus,
+        requiredPathComplete,
+        incompleteRequiredSteps(stepOutcomes, stepFlags)
+      );
   const separated = separateDeliveryResults(stepOutcomes);
 
   return {

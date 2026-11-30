@@ -1269,7 +1269,70 @@ export async function executeLiveCanaryGhlSteps(
     ? validateLiveOpportunityPreflight(ctx, contactIdGhl)
     : { ok: true, issues: [], missingConfig: [] };
 
-  if (opportunityExpected && !oppPreflight.ok) {
+  const opportunityPrior = priorFor("opportunity");
+  const opportunityDecision = retryDecision(opportunityPrior);
+
+  if (opportunityDecision === "skip_completed" && opportunityPrior?.externalId) {
+    // The opportunity already exists. `POST /opportunities/` would make a
+    // second one, so the recorded id is reused and no call is made.
+    opportunityIdGhl = opportunityPrior.externalId;
+    opportunityConfigured = true;
+    pushOutcome({
+      stepType: "create_or_update_opportunity",
+      deliveryPlanStepId: findPlanStepId(ctx, "create_or_update_opportunity"),
+      status: "succeeded",
+      targetSystem: "ghl",
+      targetId: ghlLocationId,
+      externalId: opportunityIdGhl,
+      errorCode: null,
+      errorSummary: null,
+      warnings: ["Completed opportunity was not created again."],
+      requestRedactedJson: null,
+      responseRedactedJson: {
+        externalCallExecuted: false,
+        opportunityIdGhl,
+        vetOperationReceipt: {
+          operation: "opportunity",
+          idempotencyKey: operationIdempotencyKey(idempotencyKey, "opportunity"),
+          outcome: "completed",
+          externalId: opportunityIdGhl,
+          httpStatus: null,
+        },
+      } as Prisma.InputJsonValue,
+      startedAt: new Date(),
+      completedAt: new Date(),
+      externalCallExecuted: false,
+    });
+  } else if (opportunityDecision === "hold_ambiguous" || opportunityDecision === "hold_rejected") {
+    // The remote outcome is unknown or was refused. Creating again risks a
+    // duplicate opportunity, so the run fails and waits for a human.
+    const detail =
+      opportunityDecision === "hold_ambiguous"
+        ? "Opportunity outcome from the prior attempt is unknown. It was not created again."
+        : "Opportunity creation was refused on the prior attempt. It was not created again.";
+    opportunityFailed = true;
+    opportunityConfigured = true;
+    errors.push(detail);
+    pushOutcome({
+      stepType: "create_or_update_opportunity",
+      deliveryPlanStepId: findPlanStepId(ctx, "create_or_update_opportunity"),
+      status: "failed",
+      targetSystem: "ghl",
+      targetId: ghlLocationId,
+      externalId: opportunityPrior?.externalId ?? null,
+      errorCode: opportunityDecision,
+      errorSummary: detail,
+      warnings: [detail],
+      requestRedactedJson: null,
+      responseRedactedJson: {
+        externalCallExecuted: false,
+        heldPriorOutcome: opportunityPrior?.outcome ?? null,
+      } as Prisma.InputJsonValue,
+      startedAt: new Date(),
+      completedAt: new Date(),
+      externalCallExecuted: false,
+    });
+  } else if (opportunityExpected && !oppPreflight.ok) {
     // Block before any external write — opportunity config is missing/invalid.
     opportunityFailed = true;
     opportunityConfigured = true; // ensure the run reflects the blocked required step
@@ -1363,6 +1426,8 @@ export async function executeLiveCanaryGhlSteps(
   const fallbackPrimary =
     lalWebform && isValidGhlAssignedUserId(lalPrimaryUserId) ? lalPrimaryUserId.trim() : null;
   const ownerId = explicitOwner ?? fallbackPrimary ?? buildAssignOwnerRequest(ctx)?.assignedTo ?? null;
+  const ownerPrior = priorFor("owner");
+  const ownerDecision = retryDecision(ownerPrior);
   let ownerUnreadable = false;
   if (lalWebform && contactWriteReplayed && contactIdGhl && !contactAssignedTo) {
     const observed = await ghlDeliveryWrite(deps, "GET", `/contacts/${encodeURIComponent(contactIdGhl)}`, {
@@ -1374,7 +1439,63 @@ export async function executeLiveCanaryGhlSteps(
       ownerUnreadable = true;
     }
   }
-  if (lalWebform && contactIdGhl && contactAssignedTo) {
+  if (ownerDecision === "skip_completed" && contactIdGhl) {
+    // The owner was already written. Repeating the PUT would re-assert the
+    // destination default over whoever owns the contact now.
+    pushOutcome({
+      stepType: "assign_owner",
+      deliveryPlanStepId: findPlanStepId(ctx, "assign_owner"),
+      status: "succeeded",
+      targetSystem: "ghl",
+      targetId: ownerPrior?.externalId ?? ownerId,
+      externalId: contactIdGhl,
+      errorCode: null,
+      errorSummary: null,
+      warnings: ["Completed owner assignment was not repeated."],
+      requestRedactedJson: null,
+      responseRedactedJson: {
+        externalCallExecuted: false,
+        vetOperationReceipt: {
+          operation: "owner",
+          idempotencyKey: operationIdempotencyKey(idempotencyKey, "owner"),
+          outcome: "completed",
+          externalId: ownerPrior?.externalId ?? contactIdGhl,
+          httpStatus: null,
+        },
+      } as Prisma.InputJsonValue,
+      startedAt: new Date(),
+      completedAt: new Date(),
+      externalCallExecuted: false,
+    });
+  } else if (ownerDecision === "hold_ambiguous" || ownerDecision === "hold_rejected") {
+    // An unknown or refused owner write is not repeated. Whether that fails the
+    // run is the destination's ownerRequired flag, exactly as for a live attempt.
+    const detail =
+      ownerDecision === "hold_ambiguous"
+        ? "Owner assignment outcome from the prior attempt is unknown. It was not repeated."
+        : "Owner assignment was refused on the prior attempt. It was not repeated.";
+    if (stepFlags.ownerRequired) errors.push(detail);
+    else warnings.push(detail);
+    pushOutcome({
+      stepType: "assign_owner",
+      deliveryPlanStepId: findPlanStepId(ctx, "assign_owner"),
+      status: stepFlags.ownerRequired ? "failed" : "optional_failed",
+      targetSystem: "ghl",
+      targetId: ownerId,
+      externalId: contactIdGhl,
+      errorCode: ownerDecision,
+      errorSummary: detail,
+      warnings: [detail],
+      requestRedactedJson: null,
+      responseRedactedJson: {
+        externalCallExecuted: false,
+        heldPriorOutcome: ownerPrior?.outcome ?? null,
+      } as Prisma.InputJsonValue,
+      startedAt: new Date(),
+      completedAt: new Date(),
+      externalCallExecuted: false,
+    });
+  } else if (lalWebform && contactIdGhl && contactAssignedTo) {
     pushOutcome({
       stepType: "assign_owner",
       deliveryPlanStepId: findPlanStepId(ctx, "assign_owner"),

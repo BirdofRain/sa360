@@ -300,3 +300,165 @@ test("paused client: the execution gate and the diagnostics classifier refuse th
   assert.equal(clientStatusAllowsUnattendedGhlDelivery(null), true);
   assert.equal(clientStatusAllowsUnattendedGhlDelivery(" paused "), false);
 });
+
+/**
+ * Recovery idempotency for the two operations that had no completed-receipt
+ * protection. `POST /opportunities/` is a create with no dedupe key, so a
+ * repeat makes a second opportunity; `PUT /contacts/{id}` is state-idempotent
+ * but a repeat re-asserts the destination default over the current owner.
+ */
+
+function persistedStep(
+  stepType: string,
+  status: string,
+  externalId: string | null,
+  response: unknown,
+  errorCode: string | null = null
+) {
+  return { stepType, status, externalId, errorCode, responseRedactedJson: response };
+}
+
+test("recovery: a completed opportunity is recognised and not created again", () => {
+  const prior = receiptFromPersistedStep(
+    persistedStep("create_or_update_opportunity", "succeeded", "opp_123", { externalCallExecuted: true })
+  );
+  assert.equal(prior?.operation, "opportunity");
+  assert.equal(prior?.outcome, "completed");
+  assert.equal(prior?.externalId, "opp_123");
+  // The id is what lets the resume reuse the opportunity instead of posting again.
+  assert.equal(retryDecision(prior), "skip_completed");
+});
+
+test("recovery: a completed owner assignment is recognised and not repeated", () => {
+  const prior = receiptFromPersistedStep(
+    persistedStep("assign_owner", "succeeded", "contact_w49", { externalCallExecuted: true })
+  );
+  assert.equal(prior?.operation, "owner");
+  assert.equal(prior?.outcome, "completed");
+  assert.equal(retryDecision(prior), "skip_completed");
+});
+
+test("recovery: an opportunity 2xx with no readable id is held, never re-created", () => {
+  // The write may well have landed. Without the id nothing can prove which
+  // opportunity it made, so creating again is the one unsafe move.
+  const prior = receiptFromPersistedStep(
+    persistedStep("create_or_update_opportunity", "succeeded", null, { externalCallExecuted: true })
+  );
+  assert.equal(prior?.operation, "opportunity");
+  assert.equal(prior?.outcome, "ambiguous");
+  assert.equal(retryDecision(prior), "hold_ambiguous");
+});
+
+test("recovery: a crash between the opportunity write and its receipt holds the run", () => {
+  // The process died after the POST and before the step row was finished, so
+  // the step reads as a transport failure that did leave SA360.
+  const prior = receiptFromPersistedStep(
+    persistedStep(
+      "create_or_update_opportunity",
+      "failed",
+      null,
+      { externalCallExecuted: true },
+      "http_transport"
+    )
+  );
+  assert.equal(prior?.outcome, "ambiguous");
+  assert.equal(retryDecision(prior), "hold_ambiguous");
+
+  const run = {
+    status: "failed",
+    stepRuns: [
+      persistedStep("create_or_update_contact", "succeeded", "contact_w49", { externalCallExecuted: true }),
+      persistedStep("create_or_update_opportunity", "failed", null, { externalCallExecuted: true }, "http_transport"),
+    ],
+  };
+  assert.equal(deliveryRetryDisposition(run), "hold");
+});
+
+test("recovery: an opportunity blocked before send is retried, because nothing was created", () => {
+  const prior = receiptFromPersistedStep(
+    persistedStep(
+      "create_or_update_opportunity",
+      "failed",
+      null,
+      { externalCallExecuted: false, preflightBlocked: true },
+      "opportunity_preflight_blocked"
+    )
+  );
+  assert.equal(prior?.operation, "opportunity");
+  assert.equal(prior?.outcome, "failed_before_send");
+  assert.equal(retryDecision(prior), "execute");
+});
+
+test("recovery: a rejected owner write is held rather than retried", () => {
+  const prior = receiptFromPersistedStep(
+    persistedStep("assign_owner", "optional_failed", "contact_w49", { externalCallExecuted: true }, "http_422")
+  );
+  assert.equal(prior?.operation, "owner");
+  assert.equal(prior?.outcome, "rejected");
+  assert.equal(retryDecision(prior), "hold_rejected");
+});
+
+test("resumed run: a completed opportunity and owner no longer block the resume", () => {
+  // Before these operations had receipts they fell through to an unmapped
+  // branch that labelled a success `ambiguous` under the contact operation,
+  // which held every run that had created an opportunity. The hold was
+  // accidental, and it also meant the contact's own lookup could collide.
+  const run = {
+    status: "failed",
+    stepRuns: [
+      persistedStep("create_or_update_contact", "succeeded", "contact_w49", { externalCallExecuted: true }),
+      persistedStep("create_or_update_opportunity", "succeeded", "opp_123", { externalCallExecuted: true }),
+      persistedStep("assign_owner", "succeeded", "contact_w49", { externalCallExecuted: true }),
+      persistedStep("start_workflow", "skipped", null, { externalCallExecuted: false }),
+    ],
+  };
+  assert.equal(deliveryRetryDisposition(run), "resume");
+
+  const receipts = run.stepRuns
+    .map((entry) => receiptFromPersistedStep(entry))
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  const operations = receipts.map((entry) => entry.operation);
+  assert.deepEqual(operations, ["contact", "opportunity", "owner", "workflow"]);
+
+  // Each prior lookup resolves to its own operation, so the resume repeats
+  // only the workflow.
+  const decisionFor = (operation: string) =>
+    retryDecision(receipts.find((entry) => entry.operation === operation));
+  assert.equal(decisionFor("contact"), "skip_completed");
+  assert.equal(decisionFor("opportunity"), "skip_completed");
+  assert.equal(decisionFor("owner"), "skip_completed");
+  assert.equal(decisionFor("workflow"), "execute");
+});
+
+test("resumed run: a required workflow failure stays visible after the opportunity is skipped", () => {
+  // The opportunity is reused rather than re-created, so the path is complete,
+  // and the run must still fail on the required workflow that never enrolled.
+  const flags = { workflowRequired: true, ownerRequired: false, stampRequired: false };
+  const status = deriveLiveCanaryRunStatus({
+    stepOutcomes: [
+      { stepType: "create_or_update_contact", status: "succeeded" },
+      { stepType: "add_tags", status: "succeeded" },
+      { stepType: "create_or_update_opportunity", status: "succeeded" },
+      { stepType: "assign_owner", status: "succeeded" },
+      { stepType: "start_workflow", status: "skipped" },
+    ],
+    flags,
+    contactIdGhl: "contact_w49",
+    opportunityConfigured: true,
+  });
+  assert.equal(status, "failed");
+});
+
+test("historical partial_success rows are never resumed", () => {
+  // The behaviour change applies to runs this branch marks failed. Rows already
+  // stored as partial_success keep their hold and are not replayed.
+  const stepRuns = [
+    persistedStep("create_or_update_contact", "succeeded", "contact_w49", { externalCallExecuted: true }),
+    persistedStep("create_or_update_opportunity", "succeeded", "opp_123", { externalCallExecuted: true }),
+    persistedStep("start_workflow", "skipped", null, { externalCallExecuted: false }),
+  ];
+  assert.equal(deliveryRetryDisposition({ status: "partial_success", stepRuns }), "hold");
+  assert.equal(deliveryRetryDisposition({ status: "succeeded", stepRuns }), "hold");
+  assert.equal(deliveryRetryDisposition({ status: "executing", stepRuns }), "hold");
+  assert.equal(deliveryRetryDisposition({ status: "skipped_duplicate", stepRuns }), "hold");
+});

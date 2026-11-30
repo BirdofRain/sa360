@@ -1,8 +1,11 @@
 # Native funnel drafts (`native_funnel_v1`)
 
 Date: 30 November 2026
-Status: proposed. Both flags are off, so nothing in this change reads, writes, or renders in a
-deployed environment until somebody turns them on.
+Status: **DEFERRED.** Potential future SA360 consumer-facing funnel infrastructure. Not required for
+the current LAL B2B website marketing objectives. Both flags are off, so nothing in this change
+reads, writes, or renders in a deployed environment until somebody turns them on. See
+`NATIVE_FUNNEL_V1_DEFERRAL.md` for the deferral rationale, the reusable parts, what overlaps the
+separate LAL marketing website, and the consumer lead capture roadmap.
 Contracts: `packages/shared/src/native-funnel.ts`, `packages/shared/src/native-funnel-attribution.ts`
 Lane: B04, continuation of B03 (`funnel_management_v1`, draft PR #392)
 

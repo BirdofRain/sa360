@@ -76,7 +76,7 @@ export type ExternalWebhookDestinationView = {
   readiness: {
     configurationReady: boolean;
     deliveryRuntimeEnabled: boolean;
-    liveDeliveryReady: boolean;
+    staticDeliveryGatesReady: boolean;
     preflightRequiredBeforeActivation: true;
     blockers: Array<
       | "destination_missing"
@@ -476,7 +476,7 @@ function destinationReadiness(
   return {
     configurationReady,
     deliveryRuntimeEnabled,
-    liveDeliveryReady: blockers.length === 0,
+    staticDeliveryGatesReady: blockers.length === 0,
     preflightRequiredBeforeActivation: true,
     blockers,
     testPayload: externalWebhookTestPayloadReadiness(row?.endpointHost ?? null, env),

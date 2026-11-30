@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { after, before, describe, test } from "node:test";
 
 import Fastify, { type FastifyInstance } from "fastify";
+import { PrismaClient } from "@prisma/client";
 
 import {
   encryptExternalWebhookSigningSecret,
@@ -38,12 +39,18 @@ let observation: PinnedHttpsResult = {
   requestLeftSa360: true,
   refusedRedirect: false,
 };
+let postError: Error | null = null;
+let postGate: Promise<void> | null = null;
+let postStarted: (() => void) | null = null;
 let app: FastifyInstance;
 let seq = 0;
 
 const resolver: ExternalWebhookResolver = async () => answers;
 const post = async (input: PinnedHttpsRequest): Promise<PinnedHttpsResult> => {
   posts.push(input);
+  postStarted?.();
+  if (postGate) await postGate;
+  if (postError) throw postError;
   return observation;
 };
 
@@ -91,6 +98,16 @@ describe("external webhook controlled test payload", { concurrency: 1 }, () => {
     assert.equal(unapproved.statusCode, 400);
     assert.equal(unapproved.json().error, "invalid_body");
     assert.equal(posts.length, before);
+
+    const foreign = await app.inject({
+      method: "POST",
+      url: `${base(clientAccountId)}/test-payload`,
+      headers: { ...admin(), "x-sa360-client-portal-key": "portal" },
+      payload: requestBody(1),
+    });
+    assert.equal(foreign.statusCode, 403);
+    assert.equal(foreign.json().error, "forbidden");
+    assert.equal(posts.length, before);
   });
 
   test("reports readiness without exposing the URL and requires an allowlisted sandbox host", async () => {
@@ -107,7 +124,7 @@ describe("external webhook controlled test payload", { concurrency: 1 }, () => {
     const body = status.json();
     assert.equal(body.readiness.configurationReady, true);
     assert.equal(body.readiness.deliveryRuntimeEnabled, false);
-    assert.equal(body.readiness.liveDeliveryReady, false);
+    assert.equal(body.readiness.staticDeliveryGatesReady, false);
     assert.equal(body.readiness.testPayload.implemented, true);
     assert.equal(body.readiness.testPayload.enabledByEnvironment, true);
     assert.equal(body.readiness.testPayload.hostnameAllowed, true);
@@ -209,8 +226,19 @@ describe("external webhook controlled test payload", { concurrency: 1 }, () => {
       assert.equal(response.json().httpAccepted, false);
       assert.equal(response.json().retryScheduled, false);
       assert.equal(response.json().provesCrmCreation, false);
+      assert.equal(response.json().transportObservationAvailable, true);
       assert.equal(posts.length, before + 1);
     }
+
+    const thrownClient = await createDestination("thrown");
+    postError = new Error("synthetic transport failed before an observation");
+    const thrown = await send(thrownClient, requestBody(1));
+    postError = null;
+    assert.equal(thrown.statusCode, 200);
+    assert.equal(thrown.json().outcome, "uncertain");
+    assert.equal(thrown.json().requestLeftSa360, null);
+    assert.equal(thrown.json().transportObservationAvailable, false);
+    assert.equal(thrown.json().retryScheduled, false);
   });
 
   test("revalidates private DNS, requires a disabled destination, and isolates tenants", async () => {
@@ -238,6 +266,92 @@ describe("external webhook controlled test payload", { concurrency: 1 }, () => {
     assert.equal(mismatch.json().error, "destination_missing");
     assert.equal(posts.length, before);
   });
+
+  test("holds activation behind the disabled-destination synthetic POST", async () => {
+    env[EXTERNAL_WEBHOOK_TEST_PAYLOAD_FLAG] = "true";
+    answers = [{ address: "8.8.8.8", family: 4 }];
+    observation = {
+      httpStatus: 204,
+      timedOut: false,
+      requestLeftSa360: true,
+      refusedRedirect: false,
+    };
+    const clientAccountId = await createDestination("activation-race");
+    let releasePost!: () => void;
+    postGate = new Promise<void>((resolve) => {
+      releasePost = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      postStarted = resolve;
+    });
+    try {
+      const testRequest = send(clientAccountId, requestBody(1));
+      await started;
+      let activationSettled = false;
+      const activation = activate(clientAccountId, {
+        requestId: crypto.randomUUID(),
+        expectedRevision: 1,
+        enabled: true,
+      }).then((response) => {
+        activationSettled = true;
+        return response;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(activationSettled, false);
+      releasePost();
+      const [testResponse, activationResponse] = await Promise.all([testRequest, activation]);
+      assert.equal(testResponse.statusCode, 200);
+      assert.equal(testResponse.json().outcome, "http_accepted");
+      assert.equal(activationResponse.statusCode, 200);
+      assert.equal(activationResponse.json().enabled, true);
+    } finally {
+      releasePost();
+      postGate = null;
+      postStarted = null;
+    }
+  });
+
+  test("fails closed before posting when the client lock is busy", async () => {
+    env[EXTERNAL_WEBHOOK_TEST_PAYLOAD_FLAG] = "true";
+    answers = [{ address: "8.8.8.8", family: 4 }];
+    const clientAccountId = await createDestination("busy-lock");
+    let releaseLock!: () => void;
+    const lockGate = new Promise<void>((resolve) => {
+      releaseLock = resolve;
+    });
+    let locked!: () => void;
+    const lockAcquired = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    const holderDb = new PrismaClient({
+      datasources: { db: { url: process.env.DATABASE_URL! } },
+    });
+    const holder = holderDb.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`
+          SELECT "clientAccountId"
+          FROM "ClientAccount"
+          WHERE "clientAccountId" = ${clientAccountId}
+          FOR UPDATE
+        `;
+        locked();
+        await lockGate;
+      },
+      { timeout: 10_000 }
+    );
+    try {
+      await lockAcquired;
+      const before = posts.length;
+      const response = await send(clientAccountId, requestBody(1));
+      assert.equal(response.statusCode, 409);
+      assert.equal(response.json().error, "destination_busy");
+      assert.equal(posts.length, before);
+    } finally {
+      releaseLock();
+      await holder;
+      await holderDb.$disconnect();
+    }
+  });
 });
 
 function restore(name: string, value: string | undefined): void {
@@ -261,6 +375,15 @@ function send(clientAccountId: string, payload: Record<string, unknown>) {
   return app.inject({
     method: "POST",
     url: `${base(clientAccountId)}/test-payload`,
+    headers: admin(),
+    payload,
+  });
+}
+
+function activate(clientAccountId: string, payload: Record<string, unknown>) {
+  return app.inject({
+    method: "PUT",
+    url: `${base(clientAccountId)}/activation`,
     headers: admin(),
     payload,
   });

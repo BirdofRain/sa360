@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import {
   decryptExternalWebhookSigningSecret,
@@ -43,6 +43,7 @@ export type ExternalWebhookTestPayloadFailure = {
     | "approval_required"
     | "client_not_found"
     | "credentials_unavailable"
+    | "destination_busy"
     | "destination_invalid"
     | "destination_missing"
     | "destination_must_be_disabled"
@@ -68,7 +69,8 @@ export type ExternalWebhookTestPayloadReceipt = {
   destinationRevision: number;
   outcome: "http_accepted" | "retryable" | "failed" | "uncertain";
   httpStatus: number | null;
-  requestLeftSa360: boolean;
+  requestLeftSa360: boolean | null;
+  transportObservationAvailable: boolean;
   httpAccepted: boolean;
   retryScheduled: false;
   proves: readonly string[];
@@ -90,6 +92,21 @@ export type ExternalWebhookTestPayloadReadiness = {
   observableReceipt: true;
   consumerLeadData: false;
   postsLead: false;
+};
+
+type PreparedExternalWebhookTestPayload = {
+  ok: true;
+  clientAccountId: string;
+  requestId: string;
+  idempotencyKey: string;
+  hostname: string;
+  destinationId: string;
+  destinationRevision: number;
+  endpointUrlFingerprint: string;
+  kind: "ghl_inbound" | "external_https";
+  authMode: "none" | "hmac_sha256";
+  signingSecretFingerprint: string | null;
+  request: PinnedHttpsRequest;
 };
 
 export function isExternalWebhookTestPayloadEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -141,9 +158,55 @@ export async function sendExternalWebhookTestPayload(
   const clientAccountId = input.clientAccountId.trim();
   if (!clientAccountId) return failure(404, "client_not_found");
   const resolve = deps.resolve ?? nodeExternalWebhookResolver;
+  const prepared = await prepareExternalWebhookTestPayload(
+    db,
+    { ...input, clientAccountId },
+    { env, resolve }
+  );
+  if (!prepared.ok) return prepared;
+  let result: ExternalWebhookTestPayloadResult;
+  try {
+    result = await db.$transaction(
+      (tx) =>
+        executeExternalWebhookTestPayload(
+          tx,
+          prepared,
+          deps.post ?? postPinnedHttps
+        ),
+      { timeout: EXTERNAL_WEBHOOK_POST_TIMEOUT_MS + 5_000 }
+    );
+  } catch (error) {
+    if (isLockTimeout(error)) return failure(409, "destination_busy");
+    throw error;
+  }
+  if (result.ok) {
+    logger.info("external_webhook.test_payload_result", {
+      clientAccountId,
+      requestId: input.requestId,
+      outcome: result.outcome,
+      httpStatus: result.httpStatus,
+      transportObservationAvailable: result.transportObservationAvailable,
+    });
+  }
+  return result;
+}
+
+async function prepareExternalWebhookTestPayload(
+  db: PrismaClient,
+  input: {
+    clientAccountId: string;
+    requestId: string;
+    expectedRevision: number;
+    approved: true;
+  },
+  deps: {
+    env: NodeJS.ProcessEnv;
+    resolve: ExternalWebhookResolver;
+  }
+): Promise<PreparedExternalWebhookTestPayload | ExternalWebhookTestPayloadFailure> {
   const client = await db.clientAccount.findUnique({
-    where: { clientAccountId },
-    select: { clientAccountId: true, externalWebhookDestination: true },
+    where: { clientAccountId: input.clientAccountId },
+    select: { externalWebhookDestination: true },
   });
   if (!client) return failure(404, "client_not_found");
   const destination = client.externalWebhookDestination;
@@ -151,7 +214,7 @@ export async function sendExternalWebhookTestPayload(
   if (destination.enabled) return failure(409, "destination_must_be_disabled");
   if (destination.revision !== input.expectedRevision) return failure(409, "revision_conflict");
   if (!destinationConfigurationValid(destination)) return failure(409, "destination_invalid");
-  if (!allowedTestHosts(env).has(destination.endpointHost.toLowerCase())) {
+  if (!allowedTestHosts(deps.env).has(destination.endpointHost.toLowerCase())) {
     return failure(409, "sandbox_host_not_allowed");
   }
   if (!isExternalWebhookCredentialEncryptionConfigured()) {
@@ -164,7 +227,7 @@ export async function sendExternalWebhookTestPayload(
   } catch {
     return failure(503, "credentials_unavailable");
   }
-  const accepted = await validateExternalWebhookUrl(endpointUrl, resolve);
+  const accepted = await validateExternalWebhookUrl(endpointUrl, deps.resolve);
   if (!accepted.ok) return failure(409, "endpoint_rejected", accepted.code);
   if (accepted.hostname !== destination.endpointHost) return failure(409, "endpoint_rejected");
   const pinnedAddress = accepted.addresses[0];
@@ -173,9 +236,9 @@ export async function sendExternalWebhookTestPayload(
     return failure(409, "endpoint_rejected");
   }
 
-  const idempotencyKey = externalWebhookTestIdempotencyKey(clientAccountId, input.requestId);
+  const idempotencyKey = externalWebhookTestIdempotencyKey(input.clientAccountId, input.requestId);
   const body = syntheticBody({
-    clientAccountId,
+    clientAccountId: input.clientAccountId,
     requestId: input.requestId,
     idempotencyKey,
     destinationKind: destination.kind,
@@ -211,36 +274,88 @@ export async function sendExternalWebhookTestPayload(
     maxResponseBytes: EXTERNAL_WEBHOOK_MAX_RESPONSE_BYTES,
   } satisfies PinnedHttpsRequest;
 
-  let observed: PinnedHttpsResult;
+  return {
+    ok: true,
+    clientAccountId: input.clientAccountId,
+    requestId: input.requestId,
+    idempotencyKey,
+    hostname: destination.endpointHost,
+    destinationId: destination.id,
+    destinationRevision: destination.revision,
+    endpointUrlFingerprint: destination.endpointUrlFingerprint,
+    kind: destination.kind,
+    authMode: destination.authMode,
+    signingSecretFingerprint: destination.signingSecretFingerprint,
+    request,
+  };
+}
+
+async function executeExternalWebhookTestPayload(
+  db: Prisma.TransactionClient,
+  prepared: PreparedExternalWebhookTestPayload,
+  post: ExternalWebhookTestPost
+): Promise<ExternalWebhookTestPayloadResult> {
+  await db.$executeRaw`SELECT set_config('lock_timeout', '1s', true)`;
+  const locked = await db.$queryRaw<Array<{ clientAccountId: string }>>`
+    SELECT "clientAccountId"
+    FROM "ClientAccount"
+    WHERE "clientAccountId" = ${prepared.clientAccountId}
+    FOR UPDATE
+  `;
+  if (locked.length !== 1) return failure(404, "client_not_found");
+  const destination = await db.clientExternalWebhookDestination.findUnique({
+    where: { clientAccountId: prepared.clientAccountId },
+  });
+  if (!destination) return failure(409, "destination_missing");
+  if (destination.enabled) return failure(409, "destination_must_be_disabled");
+  if (
+    destination.id !== prepared.destinationId ||
+    destination.revision !== prepared.destinationRevision ||
+    destination.endpointHost !== prepared.hostname ||
+    destination.endpointUrlFingerprint !== prepared.endpointUrlFingerprint ||
+    destination.kind !== prepared.kind ||
+    destination.authMode !== prepared.authMode ||
+    destination.signingSecretFingerprint !== prepared.signingSecretFingerprint
+  ) {
+    return failure(409, "revision_conflict");
+  }
+
+  let receipt: {
+    outcome: ExternalWebhookTestPayloadReceipt["outcome"];
+    httpStatus: number | null;
+    requestLeftSa360: boolean | null;
+    proves: readonly string[];
+  };
+  let transportObservationAvailable = true;
   try {
-    observed = await (deps.post ?? postPinnedHttps)(request);
+    const observed = await post(prepared.request);
+    const classified = classifyExternalWebhookResponse({
+      requestLeftSa360: observed.requestLeftSa360,
+      httpStatus: observed.httpStatus,
+      timedOut: observed.timedOut,
+    });
+    receipt = classified.ok
+      ? classified.receipt
+      : {
+          outcome: "uncertain",
+          httpStatus: observed.requestLeftSa360 ? observed.httpStatus : null,
+          requestLeftSa360: observed.requestLeftSa360,
+          proves: [],
+        };
   } catch (error) {
     logger.warn("external_webhook.test_payload_failed", {
-      clientAccountId,
-      requestId: input.requestId,
+      clientAccountId: prepared.clientAccountId,
+      requestId: prepared.requestId,
       errorName: error instanceof Error ? error.name : "Error",
     });
-    observed = {
+    transportObservationAvailable = false;
+    receipt = {
+      outcome: "uncertain",
       httpStatus: null,
-      timedOut: false,
-      requestLeftSa360: true,
-      refusedRedirect: false,
+      requestLeftSa360: null,
+      proves: [],
     };
   }
-  const classified = classifyExternalWebhookResponse({
-    requestLeftSa360: observed.requestLeftSa360,
-    httpStatus: observed.httpStatus,
-    timedOut: observed.timedOut,
-  });
-  const receipt = classified.ok
-    ? classified.receipt
-    : {
-        outcome: "uncertain" as const,
-        httpStatus: observed.requestLeftSa360 ? observed.httpStatus : null,
-        requestLeftSa360: observed.requestLeftSa360,
-        proves: [] as [],
-        doesNotProve: EXTERNAL_WEBHOOK_DOES_NOT_PROVE,
-      };
   const result: ExternalWebhookTestPayloadReceipt = {
     ok: true,
     replayed: false,
@@ -248,27 +363,30 @@ export async function sendExternalWebhookTestPayload(
     postsLead: false,
     consumerLeadData: false,
     contractVersion: EXTERNAL_WEBHOOK_TEST_CONTRACT_VERSION,
-    clientAccountId,
-    requestId: input.requestId,
-    idempotencyKey,
-    hostname: destination.endpointHost,
-    destinationRevision: destination.revision,
+    clientAccountId: prepared.clientAccountId,
+    requestId: prepared.requestId,
+    idempotencyKey: prepared.idempotencyKey,
+    hostname: prepared.hostname,
+    destinationRevision: prepared.destinationRevision,
     outcome: receipt.outcome,
     httpStatus: receipt.httpStatus,
     requestLeftSa360: receipt.requestLeftSa360,
+    transportObservationAvailable,
     httpAccepted: receipt.outcome === "http_accepted",
     retryScheduled: false,
     proves: receipt.proves,
     doesNotProve: EXTERNAL_WEBHOOK_DOES_NOT_PROVE,
     provesCrmCreation: false,
   };
-  logger.info("external_webhook.test_payload_result", {
-    clientAccountId,
-    requestId: input.requestId,
-    outcome: result.outcome,
-    httpStatus: result.httpStatus,
-  });
   return result;
+}
+
+function isLockTimeout(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const meta = "meta" in error && typeof error.meta === "object" && error.meta !== null ? error.meta : null;
+  const metaCode = meta && "code" in meta ? meta.code : undefined;
+  if (metaCode === "55P03") return true;
+  return error instanceof Error && /lock timeout|55P03/i.test(error.message);
 }
 
 export function externalWebhookTestIdempotencyKey(clientAccountId: string, requestId: string): string {

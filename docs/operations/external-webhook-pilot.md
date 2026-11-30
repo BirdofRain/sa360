@@ -33,6 +33,8 @@ SA360 records `http_accepted` for `2xx`, `failed` for ordinary `4xx`, and `uncer
 - the request is authenticated with the admin key;
 - the JSON body contains a fresh UUID `requestId`, the current positive `expectedRevision`, and `approved: true`.
 
+`approved: true` records only the authenticated administrator's attestation on that request. It is not a durable approval record or a one-shot token. Keep the test flag window short and review receiver-side idempotency before every approved call.
+
 The payload contains no consumer lead data. `docs/operations/external-webhook-synthetic-payload.json` is the representative body. Runtime values replace the example client, request, idempotency, kind, and revision.
 
 The request uses a stable key:
@@ -41,7 +43,9 @@ The request uses a stable key:
 external-webhook-test:{clientAccountId}:{requestId}
 ```
 
-Repeating the same request sends the same bytes and idempotency key. The sandbox receiver must deduplicate it. SA360 does not store a synthetic lead attempt, configuration request, or durable synthetic receipt. The synchronous receipt includes `outcome`, `httpStatus`, `requestLeftSa360`, `httpAccepted`, `proves`, `doesNotProve`, `retryScheduled: false`, and `provesCrmCreation: false`.
+Repeating the same request sends the same bytes and idempotency key. The sandbox receiver must deduplicate it. SA360 does not store a synthetic lead attempt, configuration request, or durable synthetic receipt. Activation is held behind the bounded test request so the destination remains disabled during the POST. The synchronous receipt includes `outcome`, `httpStatus`, `requestLeftSa360`, `transportObservationAvailable`, `httpAccepted`, `proves`, `doesNotProve`, `retryScheduled: false`, and `provesCrmCreation: false`; `requestLeftSa360` is null when no transport observation exists.
+
+If another configuration or test operation holds the client lock, the route fails closed with `409 destination_busy` before sending. The operator must confirm the first operation completed before deciding whether to submit another approved request.
 
 The sandbox-host allowlist is an operational assertion that the receiver is non-production. Approval must verify that separately; SA360 cannot infer a downstream CRM's environment from DNS.
 
@@ -70,7 +74,7 @@ The sandbox-host allowlist is an operational assertion that the receiver is non-
 3. **Receiver owner approval.** Obtain written confirmation of sandbox ownership, expected auth mode, dedupe behavior, and how the receiver exposes downstream CRM creation separately from HTTP acceptance.
 4. **Save disabled.** Preflight the proposed URL and credentials, then save with a unique request id and current revision. Confirm `enabled: false`. Saving is a configuration write but does not POST.
 5. **Security review.** Confirm public HTTPS resolution, no redirect, exact sandbox hostname allowlisting, write-only credential handling, and no live GHL primary-CRM conflict.
-6. **Synthetic-test approval.** A human administrator approves a single synthetic POST. Temporarily enable only `SA360_EXTERNAL_WEBHOOK_TEST_PAYLOAD_ENABLED`; do not enable live delivery.
+6. **Synthetic-test approval.** A human administrator approves a single synthetic POST as an operational procedure; the API does not persist or consume a one-shot approval. Temporarily enable only `SA360_EXTERNAL_WEBHOOK_TEST_PAYLOAD_ENABLED`; do not enable live delivery.
 7. **Send one synthetic payload.** Call the test-payload route once with `approved: true`. Capture the redacted SA360 receipt and receiver log keyed by the test idempotency key. A `2xx` proves only receiver HTTP acceptance.
 8. **Disable test capability.** Restore `SA360_EXTERNAL_WEBHOOK_TEST_PAYLOAD_ENABLED` to unset/off and remove the sandbox hostname from the allowlist if no further tests are approved.
 9. **Downstream verification.** The receiver owner confirms whether its sandbox CRM action occurred using its own receipt. Do not rewrite SA360's `http_accepted` as CRM success.
@@ -88,7 +92,7 @@ The safe configuration `GET` now includes:
 
 - `configurationReady`;
 - `deliveryRuntimeEnabled`;
-- `liveDeliveryReady`;
+- `staticDeliveryGatesReady` (not proof of decryptability, current DNS safety, receiver acceptance, or CRM creation);
 - `preflightRequiredBeforeActivation`;
 - explicit blockers;
 - test-payload implementation, environment, and hostname-allowlist state.

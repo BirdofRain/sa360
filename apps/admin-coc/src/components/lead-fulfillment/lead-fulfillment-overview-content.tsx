@@ -63,7 +63,7 @@ export function LeadFulfillmentOverviewContent({
       />
       <LeadFulfillmentStatGrid
         title="Inventory"
-        helpText="SQL-side LeadInventoryItem counts. Fresh is 0–9 UTC days, any status. Blocked / Review is pending_review, any age. Those two overlap. Aged available is status available, at least 30 UTC days, not commerce-excluded. Recent intake is a separate 25-row SourceLeadEvent sample. Timestamps are UTC."
+        helpText="SQL-side LeadInventoryItem counts. Fresh is 0–9 UTC days, any status. Blocked / Review is pending_review, any age. Those two overlap. Aged available is status available, at least 60 elapsed days since first verified SA360 receipt, not commerce-excluded; generatedAt remains the pricing/reporting timestamp. Recent intake is a separate 25-row SourceLeadEvent sample. Timestamps are UTC."
         kpis={data.kpis.filter(
           (kpi) =>
             kpi.group === "inventory" ||

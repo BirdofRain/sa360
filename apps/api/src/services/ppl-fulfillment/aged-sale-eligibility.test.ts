@@ -79,6 +79,16 @@ describe("60-day aged-sale eligibility", () => {
     if (!invalid.eligible) assert.equal(invalid.reason, "first_sa360_entry_invalid");
   });
 
+  it("fails closed when the eligibility instant exceeds the supported date range", () => {
+    const result = evaluateAgedSaleEligibility({
+      firstSa360EntryAt: new Date(8.64e15),
+      evaluatedAt: EVALUATED_AT,
+    });
+
+    assert.equal(result.eligible, false);
+    if (!result.eligible) assert.equal(result.reason, "first_sa360_entry_invalid");
+  });
+
   it("does not reset the clock for duplicate intake or retry timestamps", () => {
     const firstEntry = daysBeforeEvaluation(61);
     const duplicateReceivedAt = daysBeforeEvaluation(1);

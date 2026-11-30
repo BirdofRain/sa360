@@ -34,18 +34,20 @@ export type AgedSaleEligibilityResult =
 export function agedSaleEligibleAt(firstSa360EntryAt: Date): Date | null {
   const firstEntryMs = firstSa360EntryAt.getTime();
   if (!Number.isFinite(firstEntryMs)) return null;
-  return new Date(
+  const eligibleAt = new Date(
     firstEntryMs + AGED_SALE_MINIMUM_SA360_DWELL_DAYS * MS_PER_DAY
   );
+  return Number.isFinite(eligibleAt.getTime()) ? eligibleAt : null;
 }
 
 /** Latest first-entry timestamp eligible at one evaluation instant. */
 export function agedSaleFirstEntryCutoff(evaluatedAt: Date): Date | null {
   const evaluatedMs = evaluatedAt.getTime();
   if (!Number.isFinite(evaluatedMs)) return null;
-  return new Date(
+  const cutoff = new Date(
     evaluatedMs - AGED_SALE_MINIMUM_SA360_DWELL_DAYS * MS_PER_DAY
   );
+  return Number.isFinite(cutoff.getTime()) ? cutoff : null;
 }
 
 /**

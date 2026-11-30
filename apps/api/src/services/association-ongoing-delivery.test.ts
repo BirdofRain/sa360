@@ -14,6 +14,7 @@ const CLIENT = "client_sam";
 function facts(overrides: Record<string, unknown> = {}) {
   return {
     clientDisplayName: "Sam",
+    clientStatus: "active",
     locationId: LOCATION,
     workflowId: "wf_1",
     workflowTriggerMode: "direct_api",
@@ -287,4 +288,56 @@ test("a pre-call failure can retry the same run, and a second client location is
   );
   assert.equal(blocked.reason, "location_owned_by_other_client");
   assert.deepEqual(foreign.calls, []);
+});
+
+async function deliverForClientStatus(clientStatus: string) {
+  const gate = deps({ loadDestination: async () => facts({ clientStatus }) });
+  const result = await deliverConfirmedAssociationIfActivated(
+    {
+      sourceLeadEventId: "evt_paused",
+      status: "routing_matched",
+      routing: {
+        matched: true,
+        routingAuthority: "confirmed_source_association",
+        routingDryRunDecisionId: "dec_1",
+        destinationClientAccountId: CLIENT,
+        destinationLocationIdGhl: LOCATION,
+      },
+    },
+    gate
+  );
+  return { result, calls: gate.calls };
+}
+
+test("a paused client account does not receive an unattended GHL write", async () => {
+  const { result, calls } = await deliverForClientStatus("paused");
+  assert.equal(result.outcome, "skipped");
+  assert.equal(result.reason, "client_not_active");
+  assert.equal(result.runId, null);
+  assert.equal(result.externalCallExecuted, false);
+  assert.deepEqual(calls, []);
+});
+
+test("an archived client account does not receive an unattended GHL write", async () => {
+  const { result, calls } = await deliverForClientStatus("archived");
+  assert.equal(result.reason, "client_not_active");
+  assert.deepEqual(calls, []);
+});
+
+test("an onboarding client account with an activated destination still delivers", async () => {
+  const { result, calls } = await deliverForClientStatus("onboarding");
+  assert.equal(result.outcome, "executed");
+  assert.deepEqual(calls, ["execute:ongoing_association:new"]);
+});
+
+test("the paused gate reads the account status loaded with the destination", async () => {
+  const gate = deps({ loadDestination: async () => facts({ clientStatus: "paused" }) });
+  const result = await executeSelectedGhlDeliveryTest(
+    { clientAccountId: CLIENT, planId: "plan_1", confirmation: DELIVER_ONE_GHL_TEST },
+    gate
+  );
+  // An operator-confirmed destination test is deliberate and stays available
+  // while the account is paused. Only the unattended intake path is gated.
+  assert.equal(result.outcome, "executed");
+  assert.deepEqual(gate.calls, ["execute:paused_location_test:new"]);
 });

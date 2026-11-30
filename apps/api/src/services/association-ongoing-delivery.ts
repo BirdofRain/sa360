@@ -55,6 +55,8 @@ export type AssociationDeliveryResult = {
 
 type DestinationFacts = {
   clientDisplayName: string;
+  /** `ClientAccountStatus`. Absent only in callers that do not load the account. */
+  clientStatus?: string | null;
   locationId: string;
   workflowId: string | null;
   workflowTriggerMode: string | null;
@@ -122,6 +124,16 @@ const quiet = (reason: string, omitted?: Pick<DestinationFacts, "omittedCoreFiel
   omittedCoreFields: omitted?.omittedCoreFields ?? [],
   omittedOptionalFields: omitted?.omittedOptionalFields ?? [],
 });
+
+/**
+ * Account statuses that stop unattended lead flow into a client's CRM.
+ *
+ * `onboarding` is left out: a client can be activated for GHL before the
+ * account row is promoted, and blocking it here would stop a configured beta
+ * destination. The campaign Sheets drain uses the broader `!== "active"` rule
+ * on already-committed intents; this gate runs before any GHL write.
+ */
+const CLIENT_STATUSES_WITHOUT_UNATTENDED_DELIVERY = new Set(["paused", "archived"]);
 
 function workflowReady(facts: DestinationFacts): boolean {
   return Boolean(facts.workflowId?.trim()) && facts.workflowTriggerMode !== "none";
@@ -236,6 +248,15 @@ export async function deliverConfirmedAssociationIfActivated(
       )
     ) {
       return quiet("destination_not_activated");
+    }
+    const status = facts.clientStatus?.trim() ?? "";
+    if (CLIENT_STATUSES_WITHOUT_UNATTENDED_DELIVERY.has(status)) {
+      logger.info("association_ghl.client_not_active", {
+        sourceLeadEventId: input.sourceLeadEventId,
+        clientAccountId,
+        clientStatus: status,
+      });
+      return quiet("client_not_active", facts);
     }
     const blocked = destinationReadyForWrite(facts, locationId);
     if (blocked) return quiet(blocked, facts);
@@ -439,6 +460,7 @@ async function loadDestinationFacts(clientAccountId: string): Promise<Destinatio
   }
   return {
     clientDisplayName: client.clientDisplayName,
+    clientStatus: client.status,
     locationId,
     workflowId: destination.destinationWorkflowIdGhl,
     workflowTriggerMode: destination.workflowTriggerMode,

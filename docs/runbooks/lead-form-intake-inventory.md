@@ -136,12 +136,22 @@ unbounded match would discard a real lead.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD` | on | Set `off`, `false`, `0`, or `no` to restore pre-guard behavior |
+| `SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD` | off | Set `true`, `on`, `1`, or `yes` to enable the guard. Any other value leaves it off |
 | `SA360_LEADCAPTURE_LEGACY_REPLAY_WINDOW_SECONDS` | `900` | Window for synthesized identities; an unusable value logs and keeps the default |
 
-Neither variable needs to be set for the intended behavior. Both are read per
-request, so a change takes effect without a deploy once the environment is
-updated and the process restarts.
+The guard is off until it is set, so merging changes no intake behavior in any
+environment. Enable it one environment at a time, starting with isolated
+staging. Only the four opt-in values turn it on, so a typo leaves intake on its
+current behavior instead of silently enabling a new one. Both variables are read
+per request, so a change takes effect once the environment is updated and the
+process restarts.
+
+Enable it per route only where the forms send `lead_id` or `ref_id`. On a route
+whose forms send neither, identity is a content hash, and two genuine
+submissions sharing route key, phone, email, and submitted_at are not
+distinguishable from a retry inside the window; the second is discarded. That
+case is asserted in
+`leadcapture-legacy-replay-delivery-intent.integration.test.ts`.
 
 ## 5. Unmatched and ambiguous routing
 
@@ -186,15 +196,22 @@ No live lead may be sent while running this. Steps 1 to 3 touch no external
 system. Steps 4 and 5 need separate written approval because they involve a real
 form submission.
 
-1. **Local proof.** Run the API suite plus
-   `leadcapture-legacy-replay.integration.test.ts` and
-   `leadcapture-legacy-replay-guard.test.ts` against the local `sa360_test`
-   database. This is what has been done so far and proves nothing about
+1. **Local proof.** Run `leadcapture-legacy-replay-guard.test.ts`,
+   `leadcapture-legacy-replay.integration.test.ts`, and
+   `leadcapture-legacy-replay-delivery-intent.integration.test.ts` against the
+   local `sa360_test` database. The third one counts delivery intents per
+   configured destination and traps `fetch`, so it also proves nothing left the
+   process. This is what has been done so far and proves nothing about
    production.
-2. **Staging replay, no provider involved.** With delivery flags off, post a
-   synthetic payload twice to the staging legacy route. Expect one
-   `SourceLeadEvent`, one `RoutingDryRunDecision`, `duplicate: true` on the
-   second response, and one `idempotent_replay` row in the webhook request log.
+2. **Staging replay, no provider involved.** Set
+   `SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD=true` in staging only — it is off
+   until set — and with delivery flags off post a synthetic payload twice to the
+   staging legacy route. Expect one `SourceLeadEvent`, one
+   `RoutingDryRunDecision`, `duplicate: true` on the second response, and one
+   `idempotent_replay` row in the webhook request log. Then post the same
+   payload several times concurrently and confirm it still resolves to one
+   event; expect one routing decision per concurrent attempt, which is the
+   known redundant-work cost rather than a second lead.
 3. **Staging synthesized identity.** Repeat step 2 with `lead_id` and `ref_id`
    omitted. Expect the same single-row outcome and
    `replayReason: generated_fingerprint_within_window`. Then set
@@ -208,6 +225,43 @@ form submission.
    delivery lane's sign-off, since delivery verdicts are not owned here. Confirm
    exactly one outbound schedule for the resent delivery.
 
-Rollback at any step: set `SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD=off` and
-restart. Intake returns to inserting one event per request, where a provider id
-is still held at `duplicate_blocked`.
+Rollback at any step: clear `SA360_LEADCAPTURE_LEGACY_REPLAY_GUARD` (or set it
+to anything other than the opt-in values) and restart. Intake returns to
+inserting one event per request, where a provider id is still held at
+`duplicate_blocked`.
+
+## 8. Where retries are visible, and what stops appearing
+
+Enabling the guard moves a retry out of the lead table and into the request log,
+so two operator numbers change together. Both are served by
+`GET /admin/v1/delivery-diagnostics/summary`.
+
+| Surface | Reads | Effect once enabled |
+| --- | --- | --- |
+| `intake.data.totals.duplicates` | `SourceLeadEvent.status = duplicate_blocked` | Falls toward zero for this lane; a collapsed retry never creates the row it counted |
+| `intake.data.webhookRequests.bySource[].byProcessingStatus` | `WebhookRequestLog.processingStatus` | Gains `idempotent_replay`, which is where the same retries become visible |
+
+No alert threshold reads the duplicate count: `buildAttention` only escalates
+`intake_delivery_failed`. The remaining readers of `duplicate_blocked` are
+per-row and degrade to "no such rows" rather than breaking — the Source Intake
+status badge colour, `live-lead-pool`'s `duplicateBlocked` flag, and
+`lead-delivery-status`, which maps the status to `review_required` and
+`skipped`. The `duplicate_blocked` reason codes in `fulfillment-shadow` and the
+admin GHL delivery action are buyer-side and delivery-attempt reasons, not this
+status, and are unaffected.
+
+A retry is also visible in the webhook response (`duplicate: true` plus
+`replayReason`) and in the `source_intake.leadcapture.idempotent_replay` log
+line, which carries the event id, route key, and reason.
+
+One nuance to expect during the canary: only a retry arriving *after* the first
+attempt finished is labelled a replay. Retries that race the first attempt
+resume the same event and are reported as ordinary intakes, so they appear as
+normal `routing_matched` traffic rather than as `idempotent_replay`.
+
+Two notes are owed to other lanes rather than changed here. The documented
+command-center gap list in `activity-snapshot.ts` states that NextGen replay,
+LeadConduit terminal replay, and Meta canonical claim return the existing event
+without a second `receivedAt`, and that the list has no retry flag; legacy
+LeadCapture becomes the fourth such lane. Operators who want a retry queue need
+that flag, which is Admin C.O.C. work.

@@ -1,6 +1,6 @@
 # External webhook delivery foundation
 
-Baseline `848f86c9`. This document is the receiver and receipt contract for the third fresh-lead destination. It does not enable delivery. `SA360_EXTERNAL_WEBHOOK_DELIVERY_ENABLED` stays unset unless a later change sets it to the exact string `true`.
+Baseline `848f86c9`. This document is the receiver and receipt contract for the third fresh-lead destination. It does not enable delivery. `SA360_EXTERNAL_WEBHOOK_DELIVERY_ENABLED` stays unset unless a later change sets it to the exact string `true`. The independently gated synthetic receiver test described below also defaults off.
 
 The foundation stores one destination per client and one frozen receipt per source lead. It does not POST, does not start a worker, and does not add a lead-data GET route.
 
@@ -168,10 +168,33 @@ Responses contain kind, auth mode, hostname, enabled, revision, configuration va
 | PUT | same path | Create or replace a disabled destination. |
 | PUT | `/admin/v1/clients/:clientAccountId/external-webhook/activation` | Enable or disable after validation. |
 | POST | `/admin/v1/clients/:clientAccountId/external-webhook/preflight` | No write and no POST. |
+| POST | `/admin/v1/clients/:clientAccountId/external-webhook/test-payload` | One approved synthetic POST to an allowlisted sandbox host. |
 
 `ghl_inbound` uses `authMode: none`. `external_https` may use `hmac_sha256`. The signing secret is encrypted and write-only. A new row starts disabled. Enabling rechecks HTTPS, public DNS, kind, credentials, and primary-CRM exclusivity. A live native GHL destination returns `409 primary_crm_conflict`. Google Sheets is not written. `SA360_EXTERNAL_WEBHOOK_DELIVERY_ENABLED` is not set. `enabled: true` does not prove a lead was delivered. `http_accepted` proves only `http_2xx`. `provesCrmCreation` is always false.
 
-Preflight returns `canary.implemented: false`. A later synthetic canary requires operator approval, a sandbox endpoint, an observable receipt, and no consumer lead data. This API does not POST that canary.
+Preflight keeps `canary.implemented: false` for the Team Workspace canary, which is not wired. It also returns the API-only `testPayload` readiness shape. The safe configuration `GET` adds configuration/runtime blockers and test-payload readiness without returning the endpoint path, query, secret, or payload.
+
+## Controlled synthetic receiver test
+
+The admin-only test route sends `sa360.external_webhook.test.v1`, not a lead contract. It requires all of the following:
+
+- `SA360_EXTERNAL_WEBHOOK_TEST_PAYLOAD_ENABLED` is exactly `true`;
+- the saved destination is disabled and its revision matches;
+- the exact saved hostname is listed in the comma-separated `SA360_EXTERNAL_WEBHOOK_TEST_ALLOWED_HOSTS`;
+- the caller supplies `approved: true`, a fresh UUID `requestId`, and the current `expectedRevision`;
+- credentials decrypt and the endpoint passes the same fresh HTTPS, public-DNS, address-pinning, timeout, and redirect-refusal policy as lead delivery.
+
+The body contains explicit `testPayload: true` and `consumerLeadData: false` markers plus reserved synthetic values under `example.invalid`. Its stable idempotency key is:
+
+```text
+external-webhook-test:{clientAccountId}:{requestId}
+```
+
+The request id deterministically produces the same body and idempotency key on replay. The synthetic route does not write a lead attempt, a configuration request, or a durable receipt, and it schedules no retry. If an operator repeats the request, SA360 sends the same bytes and key again; the sandbox receiver must deduplicate it. The synchronous receipt reports `retryScheduled: false`.
+
+The same HTTP classification applies: `2xx` is only `http_accepted`, ordinary `4xx` is `failed`, and a timeout after send, redirect, `408`, `429`, or `5xx` is `uncertain`. `provesCrmCreation` is always false. Logs contain client id, request id, outcome, status, and error class only—not endpoint URLs, bodies, signatures, or secrets.
+
+The allowlist is an operator assertion that a hostname is sandbox-only; hostname membership cannot prove the downstream CRM environment. Follow `docs/operations/external-webhook-pilot.md` and obtain receiver-owner approval before temporarily enabling this capability.
 
 ## Team Workspace bridge
 

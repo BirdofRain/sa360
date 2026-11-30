@@ -1,0 +1,18 @@
+{
+  "clientAccountId": "client_example",
+  "consumerLeadData": false,
+  "contractVersion": "sa360.external_webhook.test.v1",
+  "destinationKind": "external_https",
+  "destinationRevision": 1,
+  "fields": {
+    "email": "sa360-synthetic@example.invalid",
+    "first_name": "SA360",
+    "full_name": "SA360 Synthetic Receiver Test",
+    "last_name": "Synthetic Receiver Test",
+    "phone": "",
+    "state": ""
+  },
+  "idempotencyKey": "external-webhook-test:client_example:00000000-0000-4000-8000-000000000000",
+  "requestId": "00000000-0000-4000-8000-000000000000",
+  "testPayload": true
+}

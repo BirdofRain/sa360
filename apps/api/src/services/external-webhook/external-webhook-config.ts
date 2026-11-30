@@ -21,7 +21,14 @@ import {
   type ExternalWebhookResolver,
   type ExternalWebhookUrlRejection,
 } from "../../lib/external-webhook-url-policy.js";
-import { assessPrimaryCrmDelivery } from "./external-webhook-contract.js";
+import {
+  assessPrimaryCrmDelivery,
+  isExternalWebhookDeliveryEnabled,
+} from "./external-webhook-contract.js";
+import {
+  externalWebhookTestPayloadReadiness,
+  type ExternalWebhookTestPayloadReadiness,
+} from "./external-webhook-test-payload.js";
 
 const SAVE = "save";
 const ACTIVATION = "activation";
@@ -66,6 +73,21 @@ export type ExternalWebhookDestinationView = {
   revision: number;
   configurationValid: boolean;
   primaryCrmConflict: boolean;
+  readiness: {
+    configurationReady: boolean;
+    deliveryRuntimeEnabled: boolean;
+    liveDeliveryReady: boolean;
+    preflightRequiredBeforeActivation: true;
+    blockers: Array<
+      | "destination_missing"
+      | "configuration_invalid"
+      | "credentials_unavailable"
+      | "primary_crm_conflict"
+      | "destination_disabled"
+      | "delivery_runtime_disabled"
+    >;
+    testPayload: ExternalWebhookTestPayloadReadiness;
+  };
   latestAttempt: {
     state: string;
     outcome: string | null;
@@ -107,13 +129,15 @@ export type ExternalWebhookPreflight = {
   currentRevision: number;
   revisionMatches: boolean;
   canary: typeof EXTERNAL_WEBHOOK_CANARY;
+  testPayload: ExternalWebhookTestPayloadReadiness;
 };
 
 type StoredSave = { kind: "save" } & SavedFields;
 
 export async function readExternalWebhookDestination(
   db: PrismaClient,
-  clientAccountId: string
+  clientAccountId: string,
+  env: NodeJS.ProcessEnv = process.env
 ): Promise<ExternalWebhookConfigRead | ExternalWebhookConfigFailure> {
   const id = clientAccountId.trim();
   if (!id) return failure(404, "client_not_found");
@@ -145,6 +169,7 @@ export async function readExternalWebhookDestination(
     externalWebhookEnabled: true,
   }).ok === false;
   const latest = client.externalWebhookDeliveryAttempts[0] ?? null;
+  const readiness = destinationReadiness(row, conflict, env);
   if (!row) {
     return {
       ok: true,
@@ -157,6 +182,7 @@ export async function readExternalWebhookDestination(
       revision: 0,
       configurationValid: false,
       primaryCrmConflict: conflict,
+      readiness,
       latestAttempt: latest ? attemptView(latest) : null,
     };
   }
@@ -171,6 +197,7 @@ export async function readExternalWebhookDestination(
     revision: row.revision,
     configurationValid: configurationValid(row),
     primaryCrmConflict: conflict,
+    readiness,
     latestAttempt: latest ? attemptView(latest) : null,
   };
 }
@@ -185,7 +212,8 @@ export async function preflightExternalWebhookDestination(
     endpointUrl: string;
     signingSecret?: string | null;
   },
-  resolve: ExternalWebhookResolver = nodeExternalWebhookResolver
+  resolve: ExternalWebhookResolver = nodeExternalWebhookResolver,
+  env: NodeJS.ProcessEnv = process.env
 ): Promise<ExternalWebhookPreflight | ExternalWebhookConfigFailure> {
   const clientAccountId = input.clientAccountId.trim();
   if (!clientAccountId) return failure(404, "client_not_found");
@@ -233,6 +261,7 @@ export async function preflightExternalWebhookDestination(
     currentRevision,
     revisionMatches: input.expectedRevision === currentRevision,
     canary: EXTERNAL_WEBHOOK_CANARY,
+    testPayload: externalWebhookTestPayloadReadiness(hostname, env),
   };
 }
 
@@ -420,6 +449,38 @@ function configurationValid(row: {
   if (row.kind === "ghl_inbound" && row.authMode !== "none") return false;
   if (row.authMode === "none") return row.signingSecretCiphertext == null && row.signingSecretFingerprint == null;
   return Boolean(row.signingSecretCiphertext && row.signingSecretFingerprint);
+}
+
+function destinationReadiness(
+  row: {
+    kind: Kind;
+    authMode: AuthMode;
+    endpointHost: string;
+    signingSecretCiphertext: string | null;
+    signingSecretFingerprint: string | null;
+    enabled: boolean;
+  } | null,
+  primaryCrmConflict: boolean,
+  env: NodeJS.ProcessEnv
+): ExternalWebhookDestinationView["readiness"] {
+  const configurationReady = row !== null && configurationValid(row);
+  const credentialsReady = isExternalWebhookCredentialEncryptionConfigured();
+  const deliveryRuntimeEnabled = isExternalWebhookDeliveryEnabled(env);
+  const blockers: ExternalWebhookDestinationView["readiness"]["blockers"] = [];
+  if (!row) blockers.push("destination_missing");
+  else if (!configurationReady) blockers.push("configuration_invalid");
+  if (!credentialsReady) blockers.push("credentials_unavailable");
+  if (primaryCrmConflict) blockers.push("primary_crm_conflict");
+  if (row && !row.enabled) blockers.push("destination_disabled");
+  if (!deliveryRuntimeEnabled) blockers.push("delivery_runtime_disabled");
+  return {
+    configurationReady,
+    deliveryRuntimeEnabled,
+    liveDeliveryReady: blockers.length === 0,
+    preflightRequiredBeforeActivation: true,
+    blockers,
+    testPayload: externalWebhookTestPayloadReadiness(row?.endpointHost ?? null, env),
+  };
 }
 
 function attemptView(row: { state: string; outcome: string | null; httpStatus: number | null }) {

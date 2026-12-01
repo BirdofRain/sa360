@@ -7,14 +7,17 @@ import {
   TWILIO_AUTH_TOKEN_ENV,
   TWILIO_MESSAGE_STATUSES,
   TWILIO_MESSAGING_SERVICE_SID_ENV,
+  TWILIO_RUNTIME_ENVIRONMENT_ENV,
   TWILIO_SMS_FROM_ENV,
   classifyTwilioErrorCode,
   classifyTwilioMessageStatus,
   isSmsNotificationsEnabled,
   mapTwilioMessageStatus,
   postTwilioProgrammableMessage,
+  publicTwilioInboundCallbackUrl,
   publicTwilioStatusCallbackUrl,
   readTwilioMessagingConfig,
+  readTwilioRuntimeEnvironment,
 } from "./twilio-programmable-messaging.js";
 
 const ACCOUNT = `AC${"a".repeat(32)}`;
@@ -69,6 +72,18 @@ test("Twilio config requires the LAL Messaging Service SID and rejects a bad sen
   const poolSender = readTwilioMessagingConfig(configuredEnv());
   assert.equal(poolSender.ok, true);
   if (poolSender.ok) assert.equal(poolSender.config.from, null);
+});
+
+test("Twilio runtime environment is explicit and invalid values fail config closed", () => {
+  assert.equal(readTwilioRuntimeEnvironment({}), "live");
+  assert.equal(readTwilioRuntimeEnvironment({ [TWILIO_RUNTIME_ENVIRONMENT_ENV]: "live" }), "live");
+  assert.equal(readTwilioRuntimeEnvironment({ [TWILIO_RUNTIME_ENVIRONMENT_ENV]: "test" }), "test");
+  assert.equal(readTwilioRuntimeEnvironment({ [TWILIO_RUNTIME_ENVIRONMENT_ENV]: "sandbox" }), null);
+  const invalid = readTwilioMessagingConfig(
+    configuredEnv({ [TWILIO_RUNTIME_ENVIRONMENT_ENV]: "sandbox" })
+  );
+  assert.equal(invalid.ok, false);
+  if (!invalid.ok) assert.equal(invalid.reason, "invalid_runtime_environment");
 });
 
 test("status and provider error codes map without calling Twilio", () => {
@@ -178,6 +193,11 @@ test("StatusCallback is posted only for a validated public HTTPS URL", async () 
   assert.deepEqual(captured.slice(1), ["", "", "", "", "", ""]);
   assert.equal(publicTwilioStatusCallbackUrl(publicUrl), publicUrl);
   assert.equal(publicTwilioStatusCallbackUrl("https://localhost/status"), null);
+  assert.equal(
+    publicTwilioInboundCallbackUrl("https://hooks.example.com/integrations/twilio/external-webhook-notice/inbound"),
+    "https://hooks.example.com/integrations/twilio/external-webhook-notice/inbound"
+  );
+  assert.equal(publicTwilioInboundCallbackUrl("https://hooks.example.com/admin/inbound"), null);
 });
 
 test("the Messaging Service may omit From, and a STOP error does not echo the number", async () => {

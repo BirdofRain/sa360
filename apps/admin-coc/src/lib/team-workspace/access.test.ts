@@ -188,6 +188,8 @@ test("an admin read uses GET only", async () => {
   process.env.ADMIN_COC_PASSWORD = "operator-password";
   process.env.ADMIN_COC_SESSION_SECRET = SECRET;
   process.env.NEXT_PUBLIC_SA360_TEAM_WORKSPACE_ENABLED = "true";
+  process.env.SA360_TEAM_WORKSPACE_ENABLED = "true";
+  process.env.SA360_NATIVE_CLIENT_SETUP_ENABLED = "true";
   process.env.NEXT_PUBLIC_SA360_API_BASE_URL = "https://api.example.test";
   process.env.SA360_ADMIN_API_KEY = "test-admin-key";
   const session = await import("../admin-coc-session.ts");
@@ -231,6 +233,29 @@ test("an admin read uses GET only", async () => {
     if (url.includes("/onboarding")) {
       return json({ error: "onboarding_read_disabled" }, 404);
     }
+    if (url.includes("/team-workspace/") && url.includes("source-campaign-review")) {
+      return json({
+        ok: true,
+        availability: "ready",
+        requestDisposition: "saved_request",
+        revision: 0,
+        requested: {},
+        sourceStatus: "missing",
+        campaignStatus: "missing",
+        sourceAssociated: false,
+        deliveryActivated: false,
+        deliveryConfirmed: false,
+        liveRouting: false,
+        campaignOwnership: "unknown",
+        attention: [],
+      });
+    }
+    if (url.endsWith("/admin/v1/clients/alex_gross/setup")) {
+      return json({
+        ok: true,
+        item: { status: "draft", revision: 0, repairRequired: false },
+      });
+    }
     if (url.includes("/team-workspace/")) {
       return json({ error: "team_workspace_disabled" }, 404);
     }
@@ -245,7 +270,10 @@ test("an admin read uses GET only", async () => {
     assert.equal(index.kind, "ready");
     if (index.kind === "ready") assert.equal(index.clients[0]?.clientAccountId, "alex_gross");
 
+    const detailCallsStart = calls.length;
     const detail = await load.loadTeamWorkspaceClient("alex_gross");
+    const detailCalls = calls.slice(detailCallsStart);
+    assert.equal(detailCalls.some((call) => call.url.endsWith("/admin/v1/clients")), false);
     assert.equal(detail.kind, "ready");
     if (detail.kind === "ready") {
       assert.equal(detail.view.steps.find((step) => step.id === "delivery_destination")?.status, "unavailable");
@@ -259,6 +287,8 @@ test("an admin read uses GET only", async () => {
     globalThis.fetch = original;
     guard.useAdminCocTestSessionCookie(undefined);
     delete process.env.NEXT_PUBLIC_SA360_TEAM_WORKSPACE_ENABLED;
+    delete process.env.SA360_TEAM_WORKSPACE_ENABLED;
+    delete process.env.SA360_NATIVE_CLIENT_SETUP_ENABLED;
   }
 });
 

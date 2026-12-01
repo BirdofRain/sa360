@@ -45,6 +45,13 @@ export const FACET_SNAPSHOT_IN_FLIGHT_STALE_MS = 60 * 60 * 1000;
 /** Postgres advisory lock key namespace for short claim-serialization only. */
 const FACET_SNAPSHOT_ADVISORY_LOCK_NAMESPACE = 0x53413630; // "SA60"
 
+/**
+ * Snapshot payload compatibility marker. Changing eligibility without changing
+ * the age-band definition must not leave a previously materialized active
+ * snapshot readable after deployment.
+ */
+const FACET_SNAPSHOT_BUILD_POLICY_PREFIX = "lifb_aged60_v1_";
+
 const IN_FLIGHT_BUILD_STATUSES: LeadInventoryFacetBuildStatus[] = [
   LeadInventoryFacetBuildStatus.building,
   LeadInventoryFacetBuildStatus.validated,
@@ -103,6 +110,7 @@ export type FacetSnapshotReadResult =
         | "missing_active_build"
         | "stale_beyond_max_age"
         | "invalid_active_build"
+        | "incompatible_policy_build"
         | "query_failed";
       ageBandVersion: string;
       buildId?: string;
@@ -136,11 +144,15 @@ export type FacetSnapshotClaimResult =
     };
 
 function newBuildId(): string {
-  return `lifb_${randomBytes(12).toString("hex")}`;
+  return `${FACET_SNAPSHOT_BUILD_POLICY_PREFIX}${randomBytes(12).toString("hex")}`;
 }
 
 function newAggregateId(): string {
   return `lifa_${randomBytes(12).toString("hex")}`;
+}
+
+function isPolicyCompatibleBuildId(buildId: string): boolean {
+  return buildId.startsWith(FACET_SNAPSHOT_BUILD_POLICY_PREFIX);
 }
 
 function toInt(value: bigint | number): number {
@@ -1001,6 +1013,7 @@ export async function resolveActiveFacetSnapshotBuild(
 ): Promise<LeadInventoryFacetBuild | null> {
   return db.leadInventoryFacetBuild.findFirst({
     where: {
+      id: { startsWith: FACET_SNAPSHOT_BUILD_POLICY_PREFIX },
       ageBandVersion,
       status: LeadInventoryFacetBuildStatus.active,
       validationOk: true,
@@ -1026,6 +1039,14 @@ export async function readActiveFacetSnapshotSupply(
   const build = await resolveActiveFacetSnapshotBuild(ageBandVersion, db);
   if (!build || !build.activatedAt) {
     return { ok: false, reason: "missing_active_build", ageBandVersion };
+  }
+  if (!isPolicyCompatibleBuildId(build.id)) {
+    return {
+      ok: false,
+      reason: "incompatible_policy_build",
+      ageBandVersion,
+      buildId: build.id,
+    };
   }
   if (!build.validationOk || build.status !== LeadInventoryFacetBuildStatus.active) {
     return {
@@ -1134,4 +1155,5 @@ export const __facetSnapshotTestUtils = {
   buildAgeBandCaseSql,
   buildSnapshotFilterSql,
   FACET_SNAPSHOT_IN_FLIGHT_STALE_MS,
+  isPolicyCompatibleBuildId,
 };

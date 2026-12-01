@@ -610,7 +610,9 @@ Measured by feeding each form's **real webhook body** — read from the provider
 delivery log, so the exact keys SA360 received — through
 `resolveIncomingPayloadFields` and `extractSourceAttributesFromPayload`.
 
-Two corrections are made in code, both unambiguous:
+Two corrections are made in code, both unambiguous. They ship in their own pull
+request rather than here, so they can merge without waiting on the deferred
+legacy replay guard this branch also carries:
 
 - **`zippostal` → `zip`.** This is LeadCapture's default key for its Zip/Postal
   field type, so every funnel built with that field posts it. It can only mean a
@@ -622,17 +624,24 @@ Two corrections are made in code, both unambiguous:
 
 Three are deliberately **not** made in code:
 
-- **`campaign` must not be mapped to `campaign_id`.** It is a `hiddenUtm` field
-  capturing a URL parameter literally named `campaign`, while the landing page
-  passes `utm_campaign`, so **it arrives empty on every lead**. The underlying
-  `utm_campaign` value is a display name, and SA360 already classifies
-  `utm_campaign` as a loose match type that the NextGen lane refuses for canary
-  eligibility. Mapping it to `campaign_id` would promote a deliberately-rejected
-  loose signal to an authoritative exact match. The fix belongs in the ad URL
-  template. Zach Busch has the same gap from the other direction: its field is
-  correctly named `campaign_id` but the Meta URL template does not pass the
-  campaign id, so it is also empty — while `adset_id` and `ad_id` do carry real
-  numeric Meta ids.
+- **`campaign` must not be mapped to `campaign_id`,** which section 9
+  recommended. There is **no canonical `campaign_id` source attribute to map it
+  to**; the typechecker rejects the name. Campaign identity reaches a lead
+  through routing — a `campaignRoutingRule` or a source association — not
+  through a payload attribute, and `utm_campaign` is a reserved raw key kept as
+  metadata precisely so that a display name cannot become an authoritative
+  identifier. SA360 separately classifies `utm_campaign` as a loose match type
+  the NextGen lane refuses for canary eligibility, so the recommendation would
+  have promoted a deliberately-rejected signal to an exact match.
+
+  Independently of that, neither field carries a value. James Torrey's
+  `campaign` is a `hiddenUtm` field capturing a URL parameter literally named
+  `campaign` while the page passes `utm_campaign`, so **it arrives empty on
+  every lead**. Zach Busch's field is correctly named `campaign_id` but the Meta
+  URL template does not pass the campaign id, so it is **also empty** — while
+  its `adset_id` and `ad_id` do carry real numeric Meta ids. If campaign-level
+  attribution is wanted on the payload, the fix is the ad URL template, and it
+  would need a canonical attribute added first.
 - **`age` must never produce a `date_of_birth`.** Three forms post an age with no
   birthday. No code path derives one, and a test now asserts that an age alone
   yields no `date_of_birth` and that an age never overwrites a supplied one.

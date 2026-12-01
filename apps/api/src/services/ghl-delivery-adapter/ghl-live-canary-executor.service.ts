@@ -1327,6 +1327,16 @@ export async function executeLiveCanaryGhlSteps(
       responseRedactedJson: {
         externalCallExecuted: false,
         heldPriorOutcome: opportunityPrior?.outcome ?? null,
+        // The hold has to survive this run too. Without a receipt the step
+        // reads as never sent, which would make a third attempt retryable and
+        // risk the duplicate this branch exists to prevent.
+        vetOperationReceipt: {
+          operation: "opportunity",
+          idempotencyKey: operationIdempotencyKey(idempotencyKey, "opportunity"),
+          outcome: opportunityDecision === "hold_rejected" ? "rejected" : "ambiguous",
+          externalId: opportunityPrior?.externalId ?? null,
+          httpStatus: opportunityPrior?.httpStatus ?? null,
+        },
       } as Prisma.InputJsonValue,
       startedAt: new Date(),
       completedAt: new Date(),
@@ -1393,6 +1403,22 @@ export async function executeLiveCanaryGhlSteps(
         ...(res.redactedResponse ?? {}),
         externalCallExecuted: true,
         opportunityIdGhl,
+        // The receipt rides inside the response because that is the one column
+        // every unattended loader keeps. Without it a recovery rebuilds the
+        // outcome from stepType alone and loses the opportunity id.
+        vetOperationReceipt: {
+          operation: "opportunity",
+          idempotencyKey: operationIdempotencyKey(idempotencyKey, "opportunity"),
+          outcome: classifyRemoteOutcome({
+            attempted: true,
+            httpStatus: res.status || null,
+            ok: res.ok,
+            externalId: opportunityIdGhl,
+            requiresExternalId: true,
+          }),
+          externalId: opportunityIdGhl,
+          httpStatus: res.status || null,
+        },
       } as Prisma.InputJsonValue,
       startedAt,
       completedAt: new Date(),
@@ -1490,6 +1516,13 @@ export async function executeLiveCanaryGhlSteps(
       responseRedactedJson: {
         externalCallExecuted: false,
         heldPriorOutcome: ownerPrior?.outcome ?? null,
+        vetOperationReceipt: {
+          operation: "owner",
+          idempotencyKey: operationIdempotencyKey(idempotencyKey, "owner"),
+          outcome: ownerDecision === "hold_rejected" ? "rejected" : "ambiguous",
+          externalId: ownerPrior?.externalId ?? contactIdGhl,
+          httpStatus: ownerPrior?.httpStatus ?? null,
+        },
       } as Prisma.InputJsonValue,
       startedAt: new Date(),
       completedAt: new Date(),
@@ -1568,6 +1601,21 @@ export async function executeLiveCanaryGhlSteps(
       responseRedactedJson: {
         ...(res.redactedResponse ?? {}),
         externalCallExecuted: true,
+        vetOperationReceipt: {
+          operation: "owner",
+          idempotencyKey: operationIdempotencyKey(idempotencyKey, "owner"),
+          // The PUT names the contact it changed, so no returned id is needed
+          // to prove it applied.
+          outcome: classifyRemoteOutcome({
+            attempted: true,
+            httpStatus: res.status || null,
+            ok: res.ok,
+            externalId: contactIdGhl,
+            requiresExternalId: false,
+          }),
+          externalId: contactIdGhl,
+          httpStatus: res.status || null,
+        },
       } as Prisma.InputJsonValue,
       startedAt,
       completedAt: new Date(),

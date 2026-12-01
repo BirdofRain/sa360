@@ -367,6 +367,12 @@ function realAssociationDeliveryDeps(): AssociationDeliveryDeps {
         id: run.id,
         status: run.status,
         stepRuns: run.stepRuns.map((step) => ({
+          // stepType, status, and externalId are what resolve a step to its
+          // operation. Dropping them made every unmapped step read as an
+          // ambiguous contact and discarded the id a recovery needs to reuse.
+          stepType: step.stepType,
+          status: step.status,
+          externalId: step.externalId,
           errorCode: step.errorCode,
           responseRedactedJson: step.responseRedactedJson,
         })),

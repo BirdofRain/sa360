@@ -28,7 +28,18 @@ export function decideStaffGoogleStart(input: {
   );
   if (!requestOrigin) return { kind: "unavailable" };
   if (requestOrigin === callbackOrigin) return { kind: "start" };
-  return { kind: "redirect", location: `${callbackOrigin}${STAFF_SIGN_IN_PATH}` };
+  const preserved = preserveStartSearch(input.requestUrl);
+  return { kind: "redirect", location: `${callbackOrigin}${STAFF_SIGN_IN_PATH}${preserved}` };
+}
+
+function preserveStartSearch(requestUrl: string | null | undefined): string {
+  if (!requestUrl) return "";
+  try {
+    const search = new URL(requestUrl).search;
+    return search.length > 0 ? search : "";
+  } catch {
+    return "";
+  }
 }
 
 function hostFromUrl(value: string | null | undefined): string | null {

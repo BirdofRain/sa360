@@ -3,11 +3,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import { readStaffGoogleServiceSecret } from "@sa360/shared/staff-google-service";
 import { STAFF_GOOGLE_STATE_COOKIE } from "@sa360/shared/staff-google-state";
 
+import { fetchStaffCapabilities, readStaffAdminCocOrigin } from "@/lib/staff-admin-coc-decision";
 import {
-  fetchStaffCapabilities,
-  readStaffAdminCocOrigin,
-  staffCapabilitiesLandingPath,
-} from "@/lib/staff-admin-coc-decision";
+  STAFF_POST_LOGIN_RETURN_COOKIE,
+  staffPostLoginLandingPath,
+} from "@/lib/staff-post-login-return";
 import { completeStaffGoogleCallback, staffSessionBrowserCookie, staffStateClearCookie } from "@/lib/staff-google-browser";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +18,15 @@ function finish(env: NodeJS.ProcessEnv, location: string, sessionToken?: string)
     headers: { Location: location, "cache-control": "no-store" },
   });
   response.cookies.set(staffStateClearCookie(env));
+  response.cookies.set({
+    name: STAFF_POST_LOGIN_RETURN_COOKIE,
+    value: "",
+    httpOnly: true,
+    sameSite: "lax",
+    secure: env.NODE_ENV === "production",
+    path: "/staff/google",
+    maxAge: 0,
+  });
   if (sessionToken) response.cookies.set(staffSessionBrowserCookie(sessionToken, env));
   return response;
 }
@@ -36,18 +45,18 @@ export async function GET(request: NextRequest) {
     return response;
   }
   if (outcome.kind === "denied") return finish(process.env, "/staff?error=denied");
-  const landing = await landingForNewSession(outcome.sessionToken);
+  const landing = await landingForNewSession(outcome.sessionToken, request.cookies.get(STAFF_POST_LOGIN_RETURN_COOKIE)?.value);
   return finish(process.env, landing, outcome.sessionToken);
 }
 
-async function landingForNewSession(sessionToken: string): Promise<"/" | "/team-workspace" | "/staff"> {
+async function landingForNewSession(sessionToken: string, returnTo: string | undefined): Promise<string> {
   const origin = readStaffAdminCocOrigin(
     process.env.SA360_API_INTERNAL_URL ?? process.env.NEXT_PUBLIC_SA360_API_BASE_URL
   );
   const serviceSecret = readStaffGoogleServiceSecret(process.env);
   if (!origin || !serviceSecret) return "/staff";
   const capabilities = await fetchStaffCapabilities({ origin, serviceSecret, sessionToken });
-  return staffCapabilitiesLandingPath(capabilities.access);
+  return staffPostLoginLandingPath(capabilities.access, returnTo);
 }
 
 export function POST() {

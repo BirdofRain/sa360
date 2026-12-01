@@ -1,8 +1,7 @@
 import { redirect } from "next/navigation";
 
-import { STAFF_SIGN_IN_URL } from "@sa360/shared/staff-sign-in-url";
-
 import { LoginForm } from "@/components/auth/login-form";
+import { buildStaffGoogleStartPath } from "@/lib/staff-post-login-return";
 import {
   isAdminCocObserverLoginAvailable,
   isAdminCocPasswordConfigured,
@@ -17,6 +16,7 @@ export default async function LoginPage({
 }) {
   const sp = await searchParams;
   const next = typeof sp.next === "string" ? sp.next : "/";
+  const staffSignInHref = buildStaffGoogleStartPath(next);
 
   if (!isAdminCocPasswordConfigured()) {
     redirect(next);
@@ -40,7 +40,7 @@ export default async function LoginPage({
         </div>
         <h1 className="text-base font-semibold text-slate-900">Sign in</h1>
         <a
-          href={STAFF_SIGN_IN_URL}
+          href={staffSignInHref}
           className="mt-4 flex h-9 w-full items-center justify-center rounded-lg bg-slate-900 text-sm font-medium text-white"
         >
           Continue with Google

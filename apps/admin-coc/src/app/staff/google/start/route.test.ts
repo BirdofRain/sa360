@@ -44,6 +44,20 @@ test("the previous host redirects to the branded start without a state cookie", 
   });
 });
 
+test("the branded start stores a validated post-login return cookie", async () => {
+  await withEnv(async () => {
+    const response = await GET(
+      new NextRequest(
+        "https://portal.lifeagentlaunch.com/staff/google/start?next=%2Fteam-workspace%2Falex_gross",
+        { headers: { host: "portal.lifeagentlaunch.com" } }
+      )
+    );
+    assert.equal(response.status, 303);
+    assert.equal(response.cookies.get("sa360_staff_post_login")?.value, "/team-workspace/alex_gross");
+    assert.equal(response.cookies.get("sa360_staff_post_login")?.path, "/staff/google");
+  });
+});
+
 test("the branded host starts google oauth and binds the branded callback", async () => {
   await withEnv(async () => {
     const response = await GET(

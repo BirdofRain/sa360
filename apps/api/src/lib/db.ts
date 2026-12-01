@@ -1,20 +1,15 @@
 import { PrismaClient } from "@prisma/client";
 
-import { resolveTestPrismaDatabaseUrl } from "./safe-test-database-url.js";
-
-function isTestRuntime(): boolean {
-  return (
-    process.env.NODE_ENV === "test" ||
-    process.argv.some((arg) => arg === "--test" || arg.includes("--test"))
-  );
-}
+import {
+  isNodeTestRuntime,
+  resolveLockedTestDatabaseUrl,
+} from "./safe-test-database-url.js";
 
 function prismaDatasourceUrl(): string | undefined {
-  const raw = process.env.DATABASE_URL?.trim();
-  if (!isTestRuntime()) return raw || undefined;
+  const safe = resolveLockedTestDatabaseUrl();
+  if (!isNodeTestRuntime()) return safe;
 
   // Fail closed: test Prisma clients never accept an unsafe/general DATABASE_URL.
-  const safe = resolveTestPrismaDatabaseUrl(raw);
   if (!safe) return undefined;
   if (/connection_limit=/i.test(safe)) return safe;
   const sep = safe.includes("?") ? "&" : "?";
@@ -42,7 +37,7 @@ if (process.env.NODE_ENV !== "production") {
   globalForPrisma.__sa360Prisma = prisma;
 }
 
-if (isTestRuntime()) {
+if (isNodeTestRuntime()) {
   process.once("beforeExit", () => {
     void prisma.$disconnect();
   });

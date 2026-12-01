@@ -101,6 +101,7 @@ export const adminToolsNav: NavItem[] = [
   { href: "/ghl-connections", label: "GHL Connections", icon: Link2 },
   { href: "/flags", label: "Feature Flags", icon: Flag },
   { href: "/marketing/funnels", label: "Funnel management", icon: Layers },
+  { href: "/marketing/native-funnels", label: "Native funnels", icon: Layers },
   { href: "/settings", label: "Settings & Env", icon: Settings },
   { href: "/front-office", label: "Front Office", icon: LayoutDashboard },
   { href: "/action-center", label: "Action Center", icon: ListChecks },

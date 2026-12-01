@@ -30,6 +30,7 @@ import {
   shouldRewriteRootToPublicLanding,
 } from "./public-site/marketing-hosts.ts";
 import {
+  isNativeFunnelAllowedPath,
   isPublicMarketingPath,
   isPublicOnboardingPath,
   PUBLIC_MARKETING_LANDING_PATH,
@@ -42,6 +43,8 @@ export type AdminCocRouteGateInput = {
   forwardedHost?: string | null;
   host?: string | null;
   marketingHostsEnv?: string | null;
+  /** Omitted reads the flag from the environment, which is off by default. */
+  nativeFunnelPublicRenderingEnabled?: boolean;
   adminPasswordConfigured: boolean;
   hasAdminSession: boolean;
   /**
@@ -228,6 +231,12 @@ function resolveAdminPasswordGate(input: AdminCocRouteGateInput): AdminCocRouteG
   }
 
   if (isPublicMarketingPath(pathname)) return allow();
+  // Native `/f/{slug}` pages. `isNativeFunnelAllowedPath` is false whenever the
+  // public rendering flag is not exactly "true", so with the flag off these
+  // paths keep falling through to the password gate like any unknown route.
+  if (isNativeFunnelAllowedPath(pathname, input.nativeFunnelPublicRenderingEnabled)) {
+    return allow();
+  }
   if (isAdminCocLoginPath(pathname)) return allow();
   if (isMetaReviewerAuthPath(pathname)) return allow();
   if (isAdminCocHealthPath(pathname)) return allow();

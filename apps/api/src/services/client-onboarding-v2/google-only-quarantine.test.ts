@@ -39,3 +39,11 @@ test("every current production intake shape is refused", () => {
     false
   );
 });
+
+test("the production provider list still covers every SourceLeadProvider the schema can store", async () => {
+  const { SourceLeadProvider } = await import("@prisma/client");
+  assert.deepEqual(
+    [...PRODUCTION_INTAKE_PROVIDERS].sort(),
+    Object.values(SourceLeadProvider).sort()
+  );
+});

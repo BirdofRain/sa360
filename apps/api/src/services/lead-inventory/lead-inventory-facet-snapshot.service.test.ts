@@ -491,11 +491,12 @@ test("snapshot reader rolls up via SQL group by and respects freshness", async (
   process.env.SA360_LEAD_INVENTORY_FACET_SNAPSHOT_STALE_WARN_MINUTES = "15";
   try {
     const evaluatedAt = new Date();
+    const compatibleBuildId = __facetSnapshotTestUtils.newBuildId();
     const capturedSql: string[] = [];
     const db = {
       leadInventoryFacetBuild: {
         findFirst: async () => ({
-          id: "active_1",
+          id: compatibleBuildId,
           ageBandVersion: "v1",
           evaluatedAt,
           activatedAt: evaluatedAt,
@@ -536,7 +537,7 @@ test("snapshot reader rolls up via SQL group by and respects freshness", async (
     const staleDb = {
       leadInventoryFacetBuild: {
         findFirst: async () => ({
-          id: "active_old",
+          id: __facetSnapshotTestUtils.newBuildId(),
           ageBandVersion: "v1",
           evaluatedAt: new Date(Date.now() - 3 * 60 * 60 * 1000),
           activatedAt: new Date(Date.now() - 3 * 60 * 60 * 1000),
@@ -558,6 +559,42 @@ test("snapshot reader rolls up via SQL group by and respects freshness", async (
     if (prevWarn === undefined) delete process.env.SA360_LEAD_INVENTORY_FACET_SNAPSHOT_STALE_WARN_MINUTES;
     else process.env.SA360_LEAD_INVENTORY_FACET_SNAPSHOT_STALE_WARN_MINUTES = prevWarn;
   }
+});
+
+test("snapshot reader rejects active builds created before the 60-day policy", async () => {
+  let queriedAggregate = false;
+  let requestedPolicyPrefix: string | undefined;
+  const evaluatedAt = new Date();
+  const db = {
+    leadInventoryFacetBuild: {
+      findFirst: async ({ where }: { where: { id?: { startsWith?: string } } }) => {
+        requestedPolicyPrefix = where.id?.startsWith;
+        // Return an incompatible row anyway to exercise the defensive read check.
+        return {
+          id: "lifb_prepolicy",
+          ageBandVersion: "v1",
+          evaluatedAt,
+          activatedAt: evaluatedAt,
+          status: LeadInventoryFacetBuildStatus.active,
+          validationOk: true,
+          inventoryCount: 1,
+          aggregateRowCount: 1,
+        };
+      },
+    },
+    $queryRaw: async () => {
+      queriedAggregate = true;
+      return [];
+    },
+  };
+
+  const result = await readActiveFacetSnapshotSupply({}, db as never);
+
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.equal(result.reason, "incompatible_policy_build");
+  assert.equal(requestedPolicyPrefix, "lifb_aged60_v1_");
+  assert.equal(queriedAggregate, false);
 });
 
 test("cleanup retains active and recent successful builds", async () => {

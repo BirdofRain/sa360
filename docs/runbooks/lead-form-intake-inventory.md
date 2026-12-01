@@ -439,3 +439,310 @@ lead may be submitted without separate written approval.
    in the webhook request log.
 6. **Only then hand off to the delivery lane** for a delivery-on canary, which
    is A04's decision and not covered here.
+
+## 10. Phase 3: verified production configuration and canary readiness
+
+Read-only provider inspection, 2026-12-01. Nothing external was changed and no
+lead was submitted. This section supersedes section 9 where they disagree;
+section 9's unknowns are resolved here and two of its statements were wrong.
+
+### 10.1 What `normalize_route_proof` actually does
+
+R01 reported the production stage as `normalize_route_proof`. That is confirmed
+independently: the provider's own per-lead delivery log stores SA360's response
+body, and it reads `"intakeStage": "normalize_route_proof"` on every
+SA360-connected form. Section 9's `inventory_only` was taken from a document and
+was out of date.
+
+The stage's rank is 2 of 5. From `leadcapture-nextgen-stage.ts` and the gates in
+`leadcapture-nextgen-intake.service.ts`, rank 2 **does** run normalization,
+routing match, routing persistence, and canonical inventory, and **does not**
+run the shadow fulfillment outbox (needs rank 3) or the live canary attempt
+(needs rank 4).
+
+**It is not a delivery guard.** A matched lead reaches
+`persistRoutingAndDuplicate`, which records a Company Sheets campaign intent, a
+GHL association outbox row, and an external webhook attempt whenever the lead
+settles at `routing_matched`. Each recorder is gated only by its own flag, not
+by the stage. The `nextAction` string the API returns —
+"delivery remains shadow-gated" — refers to the shadow fulfillment outbox
+alone, and reading it as "nothing can be delivered" would be wrong.
+
+| Side effect | What actually gates it at rank 2 |
+| --- | --- |
+| Normalization, routing verdict, routing decision row | nothing — always runs |
+| Canonical inventory item | nothing — always runs |
+| Company Sheets campaign intent | `SA360_COMPANY_GOOGLE_SHEETS_DISPATCH_ENABLED` + per-client destination with a dispatch cutoff |
+| GHL association outbox row | `SA360_GHL_ONGOING_DELIVERY_ENABLED` + source-association routing authority + resolved GHL location |
+| External webhook attempt | `SA360_EXTERNAL_WEBHOOK_DELIVERY_ENABLED` + per-client enabled destination |
+| Shadow fulfillment outbox | stage rank ≥ `shadow_fulfillment` |
+| Live canary delivery attempt | stage rank ≥ `live_canary`, plus its own gate |
+| GHL contact creation / workflow enrolment | the worker's own `SA360_GHL_ONGOING_DELIVERY_ENABLED` check, downstream of an outbox row |
+| Lead-received notice, success notification | a `GhlLiveDeliveryRun` existing, plus their own flags |
+
+Every recorder additionally returns early unless `status === "routing_matched"`.
+
+### 10.2 Proven isolation mechanism
+
+The safe posture for a first canary needs no global flag change, which matters
+because changing one would affect every form at once.
+
+**An unmatched route cannot deliver.** Connect a form's intake while it has no
+routing rule and no confirmed source association, and the lead settles at
+`routing_unmatched`, which every recorder refuses. The lead is still captured,
+normalized, and reviewable, so isolation does not cost the lead.
+
+This is asserted, not assumed, in
+`leadcapture-nextgen-canary-isolation.integration.test.ts`:
+
+| Test | Asserts |
+| --- | --- |
+| unmatched route, **all three delivery flags on** | zero Company Sheets intents, zero GHL association rows, zero external webhook attempts, zero fulfillment outbox rows, no outbound call, and the lead normalized and readable |
+| matched route, delivery flags unset | the same zeros — the independent second layer |
+| matched route, GHL flag on | the recorder does run, so the stage is proven not to be the guard |
+
+`fetch` is trapped for the whole file, so a pass also proves nothing left the
+process.
+
+### 10.3 Verified production configuration
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| NextGen intake stage | `normalize_route_proof` | SA360 response body in the provider's delivery log for all three connected forms |
+| NextGen webhook secret present | yes, value never read | each SA360 integration carries one header entry; the read API returns the name only, by design |
+| Integration headers correct | yes, inferred | SA360 answers HTTP 200 with `ok: true`; a missing secret answers 503 and a wrong one 401 |
+| James Torrey routing | **matched** | `status: routing_matched`, `matched: true` |
+| Zach Busch routing | **matched** | `status: routing_matched`, `matched: true` |
+| Tori Haskell routing | **unmatched** | `status: routing_unmatched`, "no fallback client assigned" |
+| Delivery isolation available | yes | 10.2 |
+| Which delivery flags are set in production | **UNKNOWN** | not readable from here; see 10.7 item 1 |
+
+Section 9 claimed routing readiness was unknown for all three and that Tori was
+the best-configured form because it is the only one in the in-repo registry. The
+opposite is true: Tori is the one form whose leads are landing in review.
+
+### 10.4 Complete destination inventory, and an audit caveat
+
+`list_integrations` is **not** a complete destination list. For the Self
+Employed Health funnel it returns two destinations while the per-lead delivery
+log shows four. It omits Zapier integrations and the Meta Conversions API. The
+authoritative source is the per-lead delivery log.
+
+Every destination below returned HTTP 200 on the inspected lead.
+
+| Form | Live destinations today | SA360 |
+| --- | --- | --- |
+| James Torrey | SA360, Vet Life GHL, Meta CAPI | matched |
+| Tori Haskell | Tori GHL, Meta CAPI, SA360 | unmatched |
+| Zach Busch | Make webhook, **Zapier**, Meta CAPI, SA360 | matched |
+| Rob Arden (active) | Rob Arden New Vet GHL trigger, **Zapier**, Meta CAPI | none |
+| Madison Pimentel | Madison New Vet GHL trigger, **Zapier**, Meta CAPI | none |
+| Austin Wolfe | Austin GHL, **Zapier**, Meta CAPI | none |
+
+Section 9 listed no Zapier dependency and attributed a Make.com destination to
+the wrong funnel. Four funnels have a per-funnel Zapier integration, each with
+its own id. **What those Zapier flows write to is not visible from the provider
+API and must be confirmed in the Zapier account before SA360 delivery is enabled
+for any of these forms**, because a Zapier flow that writes into GoHighLevel
+would make an SA360 GHL delivery the third writer for one lead.
+
+### 10.5 Rob Arden identity: historical and replacement, not a bad mapping
+
+These are two funnels for one agent, and the registry entry is correct for the
+funnel it names. Do not repoint it.
+
+| | Registry entry | Active form |
+| --- | --- | --- |
+| Provider funnel id | `c5e832d0-ef1b-4837-960c-d312f7ebbd2b` | `ccce1a2a-91b0-4eb6-bc62-388453c46ec4` |
+| Name | Life Insurance For Veterans - Rob Arden | NEW VET TEMPLATE - Rob Arden |
+| Status | `draft` | `active` |
+| Page | `go.lifeinsuranceforvets.com/learn-rob-arden` | `go.lifeinsuranceforvets.com/learn-rob-arden-v2` |
+| Birthday field | a DOB step whose key is `date` | **no `date` field at all**; sends `age_band` and `age` |
+
+The registry entry exists to bind `date` → `date_of_birth` for that one page.
+Its comment, "the public form's DOB step webhooks `date`", matches the
+historical funnel's actual field list. The replacement form never sends `date`,
+so moving the binding to it would bind a key that cannot arrive.
+
+The two pages have different `parentUrlKey` values, so there is **no collision**
+on `SourceFunnel`'s `@@unique([provider, parentUrlKey])` and no ambiguity. The
+active form simply needs its own association row, which it does not yet have.
+
+### 10.6 Exact source associations required
+
+`parentUrlKey` is hostname plus pathname with the query dropped. These values
+were read from live `parent_url` fields, not guessed from a naming pattern — note
+that James Torrey and Tori Haskell use numeric page slugs that no convention
+would predict.
+
+| Form | `provider` | `providerFunnelId` | `parentUrlKey` |
+| --- | --- | --- | --- |
+| James Torrey | `leadcapture_io` | `97c24cee-0530-41db-b4d6-20981ca32397` | `go.lifeinsuranceforvets.com/learn-731462` |
+| Tori Haskell | `leadcapture_io` | `96b80928-a16d-491b-a8f7-f3528becf567` | `go.lifeinsuranceforvets.com/learn-5428` |
+| Zach Busch | `leadcapture_io` | `168f00d0-99a5-44bb-9356-bf5129b69393` | `go.selfemployedhi.com/zach-busch` |
+| Rob Arden (active) | `leadcapture_io` | `ccce1a2a-91b0-4eb6-bc62-388453c46ec4` | `go.lifeinsuranceforvets.com/learn-rob-arden-v2` |
+| Madison Pimentel | `leadcapture_io` | `f50a91d3-c874-4612-b2f4-9f44e87784a7` | `go.lifeinsuranceforvets.com/learn-madison-pimentel-v2` |
+| Austin Wolfe | `leadcapture_io` | `7f8863aa-7dbf-4008-b1f8-b2e2c4ac5ee0` | `go.lifeinsuranceforvets.com/learn-austin-wolfe` |
+
+Each association also needs `associationStatus` confirmed and
+`originClientAccountId` set to the intended client, and routing reads
+`leadTypeKey` only from the association that won. **The intended client account
+per form is not determinable from the provider and must come from the account
+owner.** Do not infer it from the agent's name.
+
+Conflict check before creating any of these: both `(provider, providerFunnelId)`
+and `(provider, parentUrlKey)` are unique, so an auto-observed row may already
+exist for a key, created by a lead that already arrived. Query by both keys
+first and update the existing row rather than inserting, or the insert fails on
+the unique constraint. The `learn-austin-wolfe` key has had no lead since
+2026-10-30, so an auto-observed row for it is unlikely but still worth checking.
+
+Alternatively a `campaignRoutingRule` with `matchType: campaign_id` and
+`campaignId` set to the form's route key produces a match without an
+association. That is what James Torrey and Zach Busch match on today. An
+association is the better long-term answer because the GHL association outbox
+requires the source-association routing authority, which a rule match does not
+supply.
+
+### 10.7 Mapping corrections
+
+Measured by feeding each form's **real webhook body** — read from the provider's
+delivery log, so the exact keys SA360 received — through
+`resolveIncomingPayloadFields` and `extractSourceAttributesFromPayload`.
+
+Two corrections are made in code, both unambiguous:
+
+- **`zippostal` → `zip`.** This is LeadCapture's default key for its Zip/Postal
+  field type, so every funnel built with that field posts it. It can only mean a
+  postal code.
+- **`xxTrustedFormCertUrl` → `trustedform_cert_url`.** TrustedForm's own
+  documented hidden-field name. Without it the consent certificate URL was being
+  preserved as an unmapped field instead of reaching the canonical attribute,
+  on both veteran forms that capture TrustedForm.
+
+Three are deliberately **not** made in code:
+
+- **`campaign` must not be mapped to `campaign_id`.** It is a `hiddenUtm` field
+  capturing a URL parameter literally named `campaign`, while the landing page
+  passes `utm_campaign`, so **it arrives empty on every lead**. The underlying
+  `utm_campaign` value is a display name, and SA360 already classifies
+  `utm_campaign` as a loose match type that the NextGen lane refuses for canary
+  eligibility. Mapping it to `campaign_id` would promote a deliberately-rejected
+  loose signal to an authoritative exact match. The fix belongs in the ad URL
+  template. Zach Busch has the same gap from the other direction: its field is
+  correctly named `campaign_id` but the Meta URL template does not pass the
+  campaign id, so it is also empty — while `adset_id` and `ad_id` do carry real
+  numeric Meta ids.
+- **`age` must never produce a `date_of_birth`.** Three forms post an age with no
+  birthday. No code path derives one, and a test now asserts that an age alone
+  yields no `date_of_birth` and that an age never overwrites a supplied one.
+  A derived birthday is a fabricated fact about a person.
+- **`buttons` and `buttons_copy` must stay unmapped.** These are LeadCapture's
+  default keys for a multiple-choice step, so their meaning differs per form and
+  per step; two forms' `buttons` are different questions. A test asserts they
+  stay unmapped and stay preserved. The provider does send a `buttons_question`
+  companion carrying the question text, but **only in its own lead record, not in
+  the webhook body**, so SA360 cannot recover the label today. The fix is to
+  rename the key on the form, or add the `_question` companion to the
+  integration's field mapping.
+
+Remaining gaps, all preserved in `unmappedSourceFieldsJson` and all cross-lane
+rather than intake bugs: `tcpa_consent_text` and `time_to_completion_minutes` on
+every form; `trustedformCaptureStatus` on the veteran forms; Tori Haskell's
+phone-verification block, of which `phone_litigator_risk` is compliance
+relevant; and Zach Busch's niche questions `annual_income`, `current_premium`,
+`keep_current_doctor`, `coverage_options_for`. These need outbound mapping
+decisions that the delivery lane owns. `is_partial_lead` also lands unmapped;
+harmless today because partial capture is off on every funnel, latent if it is
+ever turned on.
+
+### 10.8 The three disconnected forms
+
+| | Rob Arden `ccce1a2a` | Madison Pimentel `f50a91d3` | Austin Wolfe `7f8863aa` |
+| --- | --- | --- | --- |
+| SA360 integration | configured, **inactive** | configured, **inactive** | **absent** |
+| Still collecting? | **yes, actively** — newest lead Dec 1 at 10:46 AM ET | intermittently — newest Nov 27 at 9:28 PM ET | **no** — newest Oct 30 at 1:05 PM ET |
+| Leads to date | 83 | 74 | 680 |
+| Supplies `lead_id` | yes | yes | yes |
+| Existing GHL path | New Vet GHL trigger | New Vet GHL trigger | Austin GHL webhook |
+| Existing Zapier path | yes | yes | yes |
+| Duplicate-delivery risk if SA360 delivery were enabled | real | real | real |
+| Config required | activate the existing integration | activate the existing integration | create the integration, then activate |
+
+The duplicate-delivery answer for all three: **activating SA360 intake creates
+none**, because with no routing rule and no association the lead settles at
+`routing_unmatched` and no recorder fires (10.2). The risk arrives only when a
+route is configured *and* a delivery flag is on, and then it is a genuine risk
+because each form already reaches GoHighLevel twice over — once through its own
+GHL trigger and possibly again through its Zapier flow.
+
+Austin Wolfe needs the same integration shape as 9.4, with `parent_url` and
+`lead_id` mapped. Because it is receiving no traffic, connecting it proves
+nothing and observing it proves nothing; it should be configured last.
+
+### 10.9 First canary
+
+**Recommended first candidate: Rob Arden `ccce1a2a`.** The funnel-identity
+question is resolved and does not disqualify it (10.5): the registry entry
+belongs to a different, draft funnel and is left untouched. It is the only
+disconnected form with live traffic, so activation is observable within hours;
+its integration already exists, so activation is a one-switch change and
+deactivation is the rollback; and at 83 leads it is the lowest-volume form.
+
+Madison Pimentel is the fallback if Rob Arden is ruled out, on the same
+reasoning but with slower traffic. Austin Wolfe is unsuitable: no traffic.
+
+Isolation to establish **before** the switch, all verifiable without changing a
+global flag:
+
+1. Confirm no `campaignRoutingRule` matches the Rob Arden route key, and no
+   `SourceFunnel` row for `go.lifeinsuranceforvets.com/learn-rob-arden-v2` has
+   `associationStatus` confirmed. This is what makes the lead unmatched, and it
+   is the isolation. Everything else is a second layer.
+2. Record the current values of the three delivery flags. If any is on, the
+   isolation in step 1 still holds, but note it — the margin is thinner.
+3. Confirm the intake stage is still `normalize_route_proof`, so neither the
+   shadow outbox nor the live canary path can run.
+4. Leave the provider's Duplicate Lead Check off and partial lead capture off.
+
+Baselines to capture first:
+
+- The funnel's provider-side lead count and newest lead timestamp.
+- `intake.data.totals` and `webhookRequests.bySource[]` from
+  `GET /admin/v1/delivery-diagnostics/summary`.
+- Row counts for `GhlAssociationDispatchOutbox`,
+  `ExternalWebhookDeliveryAttempt`, `CompanySheetsDispatchIntent`, and
+  `FulfillmentOutbox`. These must not move.
+
+Then, with approval:
+
+1. **One synthetic provider submission** through the provider's own test
+   facility. Expect in SA360: one `SourceLeadEvent`; `sourceLeadId` equal to the
+   provider's `lead_id` UUID and `sourceLeadIdGenerated` false; `submitted_at`
+   distinct from `receivedAt`; `status: routing_unmatched` and a review row.
+   An unmatched verdict is a **pass**: it proves intake works and leaves routing
+   as a separate, deliberate step.
+2. **One resend of the same `lead_id`** from the provider. Expect: still one
+   `SourceLeadEvent`, `receivedAt` unchanged, `duplicate: true` in the response,
+   and one `idempotent_replay` row in the webhook request log. This exercises
+   the NextGen lane's existing idempotency, which is already live — not the
+   legacy guard in PR #391.
+3. **Duplicate-event verification**: all four intent tables still at their
+   baseline counts, and the provider's delivery log showing the SA360 entry at
+   HTTP 200 alongside the unchanged GHL and Zapier entries.
+4. **Watch one day of real traffic.** Compare the funnel's provider-side lead
+   count against SA360's intake count for that route; they should agree. A
+   shortfall points at auth or mapping, both visible in the webhook request log.
+
+Cleanup and rollback:
+
+- **Rollback is deactivating the SA360 integration on the funnel.** It is the
+  same switch, it affects one form, and it needs no SA360 deploy or flag change.
+  The provider keeps delivering to GHL, Zapier, and Meta CAPI throughout, so a
+  rollback loses nothing.
+- Synthetic leads: delete the `SourceLeadEvent` and its `LeadInventoryItem` and
+  `RoutingDryRunDecision` rows by `sourceLeadEventId` and `sourceLeadUid`.
+  Nothing else should exist to clean up; if an intent row does exist, stop and
+  treat it as a failed canary rather than deleting it.
+- Do not enable a delivery flag as part of this canary, and do not add the
+  routing rule or association until the intake half is signed off.

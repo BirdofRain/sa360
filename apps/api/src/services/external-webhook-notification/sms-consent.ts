@@ -367,16 +367,18 @@ export async function suppressSmsLocally(
       where: { clientAccountId },
     });
     if (!existing) return { ok: false, code: "preference_missing" };
-    await tx.$executeRaw`
-      UPDATE "ClientDeliveryNotificationPreference"
-      SET "smsSuppressionState" = 'suppressed'::"ExternalWebhookSmsSuppression",
-          "smsSuppressedAt" = COALESCE("smsSuppressedAt", transaction_timestamp()),
-          "smsEnabled" = false,
-          "smsDisabledAt" = CASE WHEN "smsEnabled" THEN transaction_timestamp() ELSE "smsDisabledAt" END,
-          "revision" = "revision" + 1,
-          "updatedAt" = transaction_timestamp()
-      WHERE "clientAccountId" = ${clientAccountId}
-    `;
+    if (existing.smsSuppressionState !== "suppressed" || existing.smsEnabled) {
+      await tx.$executeRaw`
+        UPDATE "ClientDeliveryNotificationPreference"
+        SET "smsSuppressionState" = 'suppressed'::"ExternalWebhookSmsSuppression",
+            "smsSuppressedAt" = COALESCE("smsSuppressedAt", transaction_timestamp()),
+            "smsEnabled" = false,
+            "smsDisabledAt" = CASE WHEN "smsEnabled" THEN transaction_timestamp() ELSE "smsDisabledAt" END,
+            "revision" = "revision" + 1,
+            "updatedAt" = transaction_timestamp()
+        WHERE "clientAccountId" = ${clientAccountId}
+      `;
+    }
     await tx.$executeRaw`
       UPDATE "ExternalWebhookNotificationReceipt"
       SET "status" = 'suppressed'::"ExternalWebhookNoticeStatus",

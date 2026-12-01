@@ -172,11 +172,11 @@ async function applyGhlLeadNoticeStatus(
  */
 export async function applyTwilioInboundMessage(
   db: PrismaClient,
-  params: { From?: string; Body?: string },
+  params: { From?: string; Body?: string; OptOutType?: string },
   env: NodeJS.ProcessEnv = process.env
 ): Promise<{ ok: true; applied: "gated" | "ignored" | "suppressed" | "handset_proven" }> {
   const body = params.Body ?? "";
-  if (isTwilioStopKeyword(body) || isTwilioStartKeyword(body)) {
+  if (isTwilioStopKeyword(body) || isTwilioStartKeyword(body) || isTwilioManagedOptOutType(params.OptOutType)) {
     return applyTwilioInboundOptOut(db, params, env);
   }
   const own = /^OWN\s+(\d{6})$/i.exec(body.trim());
@@ -190,15 +190,25 @@ export async function applyTwilioInboundMessage(
 
 export async function applyTwilioInboundOptOut(
   db: PrismaClient,
-  params: { From?: string; Body?: string },
+  params: { From?: string; Body?: string; OptOutType?: string },
   env: NodeJS.ProcessEnv = process.env
 ): Promise<{ ok: true; applied: "gated" | "ignored" | "suppressed" }> {
   if (!isSmsInboundOptOutEnabled(env)) return { ok: true, applied: "gated" };
   const body = params.Body ?? "";
-  if (isTwilioStartKeyword(body) || !isTwilioStopKeyword(body)) return { ok: true, applied: "ignored" };
+  if (!isTwilioStopKeyword(body) && normalizedOptOutType(params.OptOutType) !== "STOP") {
+    return { ok: true, applied: "ignored" };
+  }
   const from = params.From?.trim() ?? "";
   if (!/^\+[1-9]\d{7,14}$/.test(from)) return { ok: true, applied: "ignored" };
   const suppressed = await suppressSmsPhone(db, from);
   if (suppressed.suppressed === 0) return { ok: true, applied: "ignored" };
   return { ok: true, applied: "suppressed" };
+}
+
+function isTwilioManagedOptOutType(value: string | undefined): boolean {
+  return ["STOP", "START", "HELP"].includes(normalizedOptOutType(value));
+}
+
+function normalizedOptOutType(value: string | undefined): string {
+  return value?.trim().toUpperCase() ?? "";
 }

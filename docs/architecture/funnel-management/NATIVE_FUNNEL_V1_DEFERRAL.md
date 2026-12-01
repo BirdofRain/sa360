@@ -88,7 +88,7 @@ be *used* in the transaction that adds it, and Prisma sends migration files unwr
 ### If the decision is to unwind the schema
 
 1. Unset both flags (no data change). This alone closes every surface.
-2. Revert the six commits. The three tables stay and are inert; `SourceFunnel.nativeFunnel` becomes
+2. Revert the branch's commits. The three tables stay and are inert; `SourceFunnel.nativeFunnel` becomes
    an unused optional relation.
 3. Dropping the three tables is safe once no `NativeFunnel` row exists. The widened CHECK can be
    narrowed again once no `provider = 'sa360_hosted'` `SourceFunnel` row exists. The enum value
@@ -383,3 +383,42 @@ pointed at one.**
 Two API dev servers (ports 3101 with flags on, 3102 with flags off) and one Next.js dev server
 (port 3111) were started for the walkthrough and the flags-off probe. They hold no state beyond the
 local database rows listed above and are safe to stop.
+
+## 10. Test and build results at the point of deferral
+
+Head: `c6ef9736c5764e4618e59861568c46b6699b79dc`. Baseline compared against: `master` at
+`7d7dcc8e7abb3af5865319b1deca3140ca1baa5a`.
+
+| Run | Result |
+| --- | --- |
+| `pnpm --filter @sa360/shared test` | 76 tests, 76 pass, 0 fail |
+| `packages/shared` native funnel modules alone | 25 tests, 25 pass |
+| `apps/api` native funnel files alone | 19 tests, 19 pass |
+| `apps/admin-coc` native funnel files alone | 42 tests, 42 pass |
+| Full `apps/api` suite (703 of 704 files) | 4340 tests, 4318 pass, 20 fail, 2 skipped |
+| Full `apps/admin-coc` suite | 1938 tests, 1934 pass, 4 fail |
+| `pnpm build:api` | exit 0 |
+| `pnpm build:admin-coc` | exit 0; `/f/[slug]`, `/marketing/native-funnels` and `/marketing/native-funnels/[sourceFunnelId]` in the route manifest |
+| `pnpm --filter @sa360/admin-coc lint` | exit 0 |
+
+**Every failure above is pre-existing on `master`.** The same API test files run on `master` with no
+native funnel code produce the identical 15 named failures (59 tests / 15 fail, plus 16 tests /
+5 fail for the second group), and the full `admin-coc` suite on `master` produces the identical four
+(1894 tests, 1890 pass, 4 fail). The branch adds 44 passing `admin-coc` tests and no failures.
+
+### The one excluded API test file
+
+`apps/api/src/services/ppl-fulfillment/buyer-inventory-availability.integration.test.ts` declares
+`BULK_ROWS = 112_000` and its bulk `INSERT ... SELECT generate_series` pins Postgres at 100% CPU
+without terminating in this environment. Run alone on `master` under a 1500-second timeout it exits
+124 with zero tests reported, so the wedge is pre-existing and unrelated: this branch adds no column
+to `LeadInventoryItem` or `SourceLeadEvent` and writes neither table. It was therefore excluded from
+the full-suite run so that run could produce a complete result.
+
+### CI
+
+Both GitHub workflows (`api-production-build.yml`, `admin-coc-production-build.yml`) trigger only on
+`pull_request`/`push` to `master`. This PR targets `feat/w49-funnel-management`, so GitHub reports no
+checks. Both jobs' commands were run locally instead and both pass. `tsc` needs
+`NODE_OPTIONS=--max-old-space-size=8192` on this VM; the default 2 GB heap aborts with an OOM
+unrelated to any type error.

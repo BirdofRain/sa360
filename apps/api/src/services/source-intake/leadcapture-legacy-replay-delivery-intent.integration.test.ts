@@ -339,6 +339,48 @@ describe("Legacy LeadCapture replay delivery-intent safety", { skip: !runIntegra
   });
 
   /**
+   * The review check for the defect that was reported against this guard: a
+   * replay window discarding a second legitimate same-day lead. The window is
+   * gone, and this asserts it cannot be put back by configuration. Setting the
+   * retired variable to a value far wider than any same-day collision must
+   * change nothing, so a reviewer cannot be told the defect only looked fixed
+   * because the window was left at its default.
+   */
+  it("cannot be made to discard a same-day lead by setting the retired window variable", async () => {
+    const destination = `loc_retired_window_${stamp}`;
+    process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_WINDOW_SECONDS = "86400";
+    try {
+      const shared = {
+        sa360_route_key: routeKey,
+        phone_number: `1941558${stamp.slice(-4)}`,
+        email: `retired.${stamp}@example.test`,
+        submitted_at: "2026-11-30",
+      };
+      const one = await processLeadCaptureIoWebhookIntake({
+        rawPayload: { ...syntheticIdentityFormPost({ ...shared, first_name: "Ada" }) },
+        routeKeyFromPath: routeKey,
+        ...intakeDeps(),
+      });
+      const two = await processLeadCaptureIoWebhookIntake({
+        rawPayload: { ...syntheticIdentityFormPost({ ...shared, first_name: "Blake" }) },
+        routeKeyFromPath: routeKey,
+        ...intakeDeps(),
+      });
+
+      assert.equal(one.sourceLeadIdGenerated, true);
+      assert.equal(two.duplicate ?? false, false, "a 24h window must not collapse anything");
+      assert.notEqual(two.sourceEventId, one.sourceEventId);
+      assert.equal(await eventCount(one.normalizedLeadUid), 2, "both leads must survive");
+      await recordIntent(destination, one.sourceEventId);
+      await recordIntent(destination, two.sourceEventId);
+      assert.equal(await intentCount(destination), 2);
+      assert.deepEqual(outboundCalls, [], "no outbound request may be attempted");
+    } finally {
+      delete process.env.SA360_LEADCAPTURE_LEGACY_REPLAY_WINDOW_SECONDS;
+    }
+  });
+
+  /**
    * The same-day pair above, but with the provider id the rollout requires. Two
    * submissions carry two ids, so collapsing on the provider id cannot lose a
    * lead, while a retry of either id still collapses to its own event.

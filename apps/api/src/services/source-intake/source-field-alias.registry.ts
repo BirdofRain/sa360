@@ -148,7 +148,11 @@ export const DEFAULT_SOURCE_FIELD_ALIASES: Record<
   adset_name: ["adset_name"],
   fbclid: ["fbclid"],
   parent_url: ["parent_url"],
-  trustedform_cert_url: ["trustedform_cert_url"],
+  // `xxTrustedFormCertUrl` is TrustedForm's own documented hidden-field name,
+  // so it is what a form carrying a certificate actually posts. Without it the
+  // certificate URL lands in unmappedSourceFieldsJson and never reaches the
+  // canonical attribute a buyer's consent proof is read from.
+  trustedform_cert_url: ["trustedform_cert_url", "xxTrustedFormCertUrl"],
   leadid_token: ["leadid_token", "leadid"],
   phone_verified: ["phone_verified"],
   email_verified: ["email_verified"],
@@ -242,7 +246,10 @@ export const INCOMING_IDENTITY_FIELD_ALIASES = {
   email: ["email", "email_address", "emailAddress"],
   phone: ["phone", "phone_number", "phoneNumber", "mobile", "mobile_phone", "cell_phone"],
   state: ["state", "state_code", "state_of_residence"],
-  zip: ["zip", "zip_code", "zipCode", "zipcode", "postal_code", "postalCode"],
+  // `zippostal` is LeadCapture.io's default key for its Zip/Postal field type,
+  // so every funnel built with that field posts it. It can only mean a postal
+  // code, which is why it is safe to recognize for every provider.
+  zip: ["zip", "zip_code", "zipCode", "zipcode", "zippostal", "postal_code", "postalCode"],
 } as const;
 
 export type IncomingIdentityFieldKey = keyof typeof INCOMING_IDENTITY_FIELD_ALIASES;

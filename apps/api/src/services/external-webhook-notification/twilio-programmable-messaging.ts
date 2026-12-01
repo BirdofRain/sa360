@@ -13,6 +13,8 @@ export const TWILIO_AUTH_TOKEN_ENV = "SA360_TWILIO_AUTH_TOKEN";
 export const TWILIO_MESSAGING_SERVICE_SID_ENV = "SA360_TWILIO_MESSAGING_SERVICE_SID";
 export const TWILIO_SMS_FROM_ENV = "SA360_TWILIO_SMS_FROM";
 export const TWILIO_STATUS_CALLBACK_URL_ENV = "SA360_TWILIO_STATUS_CALLBACK_URL";
+export const TWILIO_INBOUND_CALLBACK_URL_ENV = "SA360_TWILIO_INBOUND_CALLBACK_URL";
+export const TWILIO_RUNTIME_ENVIRONMENT_ENV = "SA360_TWILIO_RUNTIME_ENVIRONMENT";
 
 export const TWILIO_API_HOST = "https://api.twilio.com";
 export const TWILIO_MESSAGES_PATH_PREFIX = "/2010-04-01/Accounts/";
@@ -31,6 +33,21 @@ export function isSmsNotificationsEnabled(env: NodeJS.ProcessEnv = process.env):
   return env[SMS_NOTIFICATIONS_ENABLED_ENV]?.trim() === "true";
 }
 
+export type TwilioRuntimeEnvironment = "live" | "test";
+
+/**
+ * Optional operator label for config audits. It never switches Twilio hosts or
+ * credentials; live sends are still controlled only by the exact-true SMS flag.
+ */
+export function readTwilioRuntimeEnvironment(
+  env: NodeJS.ProcessEnv = process.env
+): TwilioRuntimeEnvironment | null {
+  const value = env[TWILIO_RUNTIME_ENVIRONMENT_ENV]?.trim();
+  if (!value) return "live";
+  if (value === "live" || value === "test") return value;
+  return null;
+}
+
 export type TwilioMessagingConfig = {
   accountSid: string;
   authToken: string;
@@ -44,6 +61,7 @@ export type TwilioConfigResult =
       ok: false;
       reason:
         | "incomplete"
+        | "invalid_runtime_environment"
         | "invalid_account_sid"
         | "invalid_auth_token"
         | "invalid_messaging_service_sid"
@@ -63,6 +81,7 @@ export function readTwilioMessagingConfig(env: NodeJS.ProcessEnv = process.env):
   const authToken = env[TWILIO_AUTH_TOKEN_ENV]?.trim() ?? "";
   const messagingServiceSid = env[TWILIO_MESSAGING_SERVICE_SID_ENV]?.trim() ?? "";
   const fromRaw = env[TWILIO_SMS_FROM_ENV]?.trim() ?? "";
+  if (!readTwilioRuntimeEnvironment(env)) return { ok: false, reason: "invalid_runtime_environment" };
   if (!accountSid || !authToken || !messagingServiceSid) return { ok: false, reason: "incomplete" };
   if (!ACCOUNT_SID.test(accountSid)) return { ok: false, reason: "invalid_account_sid" };
   if (!AUTH_TOKEN.test(authToken)) return { ok: false, reason: "invalid_auth_token" };
@@ -222,6 +241,10 @@ export function publicTwilioStatusCallbackUrl(value: string | undefined | null):
   if (/^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return null;
   if (host === "169.254.169.254" || host.endsWith(".nip.io")) return null;
   return url.toString();
+}
+
+export function publicTwilioInboundCallbackUrl(value: string | undefined | null): string | null {
+  return publicTwilioStatusCallbackUrl(value);
 }
 
 export type TwilioMessageClient = {

@@ -5,11 +5,13 @@ import { applyTwilioInboundMessage, applyTwilioNoticeStatus } from "../services/
 import { twilioSignatureMatches } from "../services/external-webhook-notification/twilio-signature.js";
 import {
   TWILIO_AUTH_TOKEN_ENV,
+  TWILIO_INBOUND_CALLBACK_URL_ENV,
   TWILIO_STATUS_CALLBACK_URL_ENV,
+  publicTwilioInboundCallbackUrl,
+  publicTwilioStatusCallbackUrl,
 } from "../services/external-webhook-notification/twilio-programmable-messaging.js";
 
-export { TWILIO_STATUS_CALLBACK_URL_ENV };
-export const TWILIO_INBOUND_CALLBACK_URL_ENV = "SA360_TWILIO_INBOUND_CALLBACK_URL";
+export { TWILIO_INBOUND_CALLBACK_URL_ENV, TWILIO_STATUS_CALLBACK_URL_ENV };
 
 /** Empty TwiML. Twilio's inbound webhook rejects JSON, and this body has no reply. */
 export const TWILIO_EMPTY_INBOUND_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>';
@@ -37,7 +39,7 @@ export async function externalWebhookNoticeCallbackRoutes(app: FastifyInstance, 
   app.post("/integrations/twilio/external-webhook-notice/status", async (request, reply) => {
     const params = asParams(request.body);
     const url = opts.statusUrl ?? process.env[TWILIO_STATUS_CALLBACK_URL_ENV]?.trim() ?? "";
-    if (!signed(request.headers["x-twilio-signature"], params, url, opts.authToken)) {
+    if (!signed(request.headers["x-twilio-signature"], params, publicTwilioStatusCallbackUrl(url), opts.authToken)) {
       return reply.code(403).send({ ok: false, error: "invalid_signature" });
     }
     const result = await applyTwilioNoticeStatus(prisma, params);
@@ -47,7 +49,7 @@ export async function externalWebhookNoticeCallbackRoutes(app: FastifyInstance, 
   app.post("/integrations/twilio/external-webhook-notice/inbound", async (request, reply) => {
     const params = asParams(request.body);
     const url = opts.inboundUrl ?? process.env[TWILIO_INBOUND_CALLBACK_URL_ENV]?.trim() ?? "";
-    if (!signed(request.headers["x-twilio-signature"], params, url, opts.authToken)) {
+    if (!signed(request.headers["x-twilio-signature"], params, publicTwilioInboundCallbackUrl(url), opts.authToken)) {
       return reply.code(403).send({ ok: false, error: "invalid_signature" });
     }
     await applyTwilioInboundMessage(prisma, params, opts.env ?? process.env);
@@ -58,11 +60,12 @@ export async function externalWebhookNoticeCallbackRoutes(app: FastifyInstance, 
 function signed(
   header: string | string[] | undefined,
   params: Record<string, string>,
-  url: string,
+  url: string | null,
   authToken: string | undefined
 ): boolean {
   const signature = Array.isArray(header) ? header[0] : header;
   const token = authToken ?? process.env[TWILIO_AUTH_TOKEN_ENV]?.trim() ?? "";
+  if (!url) return false;
   return twilioSignatureMatches(url, params, signature, token);
 }
 

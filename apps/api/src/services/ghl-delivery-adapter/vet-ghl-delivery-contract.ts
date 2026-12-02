@@ -57,7 +57,13 @@ export type VetOperation =
   | "source_attributes"
   | "note"
   | "tags"
-  | "workflow";
+  | "workflow"
+  // `POST /opportunities/` is a create, not an upsert: the body carries no
+  // dedupe key, so a second call makes a second opportunity. `owner` is a PUT
+  // of one field and is state-idempotent, but repeating it re-asserts the
+  // destination default over whoever owns the contact now.
+  | "opportunity"
+  | "owner";
 
 export type VetOperationOutcome =
   | "completed"
@@ -507,6 +513,8 @@ const STEP_OPERATION: Record<string, VetOperation> = {
   write_intake_summary_note: "note",
   add_tags: "tags",
   start_workflow: "workflow",
+  create_or_update_opportunity: "opportunity",
+  assign_owner: "owner",
 };
 
 const OPERATION_NAMES = new Set<VetOperation>([
@@ -516,7 +524,19 @@ const OPERATION_NAMES = new Set<VetOperation>([
   "note",
   "tags",
   "workflow",
+  "opportunity",
+  "owner",
 ]);
+
+/**
+ * Operations whose completion is only provable by the id the write returned.
+ *
+ * A 2xx with no readable id leaves the record unidentifiable, so the write
+ * cannot be repeated safely and cannot be claimed as done either. Both are
+ * creates. `owner` is not here: it is a PUT of a known value to a known
+ * contact, so it needs no returned id to be provably applied.
+ */
+const OPERATIONS_PROVEN_BY_EXTERNAL_ID = new Set<VetOperation>(["contact", "opportunity"]);
 
 const OUTCOME_NAMES = new Set<VetOperationOutcome>([
   "completed",
@@ -584,7 +604,11 @@ export function receiptFromPersistedStep(step: {
   if (status === "skipped" || status === "blocked") {
     return { operation, idempotencyKey: "", outcome: "skipped", externalId: step.externalId ?? null, httpStatus: null };
   }
-  if ((status === "succeeded" || status === "partial_success") && operation === "contact" && !step.externalId?.trim()) {
+  if (
+    (status === "succeeded" || status === "partial_success") &&
+    OPERATIONS_PROVEN_BY_EXTERNAL_ID.has(operation) &&
+    !step.externalId?.trim()
+  ) {
     return { operation, idempotencyKey: "", outcome: "ambiguous", externalId: null, httpStatus: null };
   }
   if (status === "succeeded" || status === "partial_success") {

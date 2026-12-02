@@ -209,6 +209,30 @@ test("shadow, disabled, and not-approved destinations are intentional non-delive
   assert.equal(classify(null, settled, "live").class, "settled_without_run_unexplained");
 });
 
+test("only an account status the execution gate refuses makes a missing run intentional", () => {
+  const settled = outboxFixture({ status: "settled", liveRunId: null, outcome: "skipped" });
+  const forStatus = (accountStatus: string) =>
+    classifyGhlDelivery({
+      outbox: settled,
+      diagnostic: null,
+      destinationState: "live",
+      accountStatus,
+      now: FIXTURE_NOW,
+    });
+
+  for (const status of ["paused", "archived"]) {
+    const result = forStatus(status);
+    assert.equal(result.class, "intentional_non_delivery", status);
+    assert.equal(result.code, `client_${status}`);
+  }
+
+  // `onboarding` is delivered to, so a settlement with no run is unexplained
+  // for it. Classifying it as intentional hid the gap for exactly the accounts
+  // a beta cohort is made of.
+  assert.equal(forStatus("onboarding").class, "settled_without_run_unexplained");
+  assert.equal(forStatus("active").class, "settled_without_run_unexplained");
+});
+
 test("destinationState distinguishes live, shadow, and disabled", () => {
   assert.equal(destinationState(destinationFixture(), "loc_fixture_1"), "live");
   assert.equal(destinationState(destinationFixture({ deliveryMode: "shadow" }), "loc_fixture_1"), "shadow");

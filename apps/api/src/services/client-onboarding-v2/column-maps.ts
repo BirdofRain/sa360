@@ -441,12 +441,17 @@ export async function previewColumnMapDraft(
   if (!current) return { ok: false, statusCode: 404, error: "client_not_found", detail: "Column map not found for this client." };
   if (current.revision !== input.expectedRevision) return { ok: false, statusCode: 409, error: "revision_conflict" };
   const header = readHeaderSnapshot(current.headerSnapshot);
-  let assignments = Array.isArray(current.assignments) ? (current.assignments as ColumnAssignment[]) : [];
+  const stored = Array.isArray(current.assignments) ? (current.assignments as ColumnAssignment[]) : [];
+  let assignments = stored;
   if (input.assignments !== undefined) {
     const applied = applyOperatorAssignments(header, sampleFromStored(current.assignments), input.assignments);
     if (!applied.ok) return applied;
     assignments = applied.assignments;
   }
+  // The editor posts its in-memory assignments on every preview. A published
+  // row previewed through edited assignments is not what delivery uses, so it
+  // is labelled a draft rather than the published map.
+  const projectsStoredAssignments = projectsSameCells(stored, assignments);
   const destination = await db.companySheetsDestination.findUnique({
     where: { clientAccountId: input.clientAccountId },
     include: { tabContracts: true },
@@ -463,7 +468,10 @@ export async function previewColumnMapDraft(
     };
   }
   const base = {
-    configuration: current.status === "published" ? ("published_map" as const) : ("draft" as const),
+    configuration:
+      current.status === "published" && projectsStoredAssignments
+        ? ("published_map" as const)
+        : ("draft" as const),
     deliveryEnabled: false as const,
     sendsRow: false as const,
     mapId: current.id,
@@ -1146,6 +1154,27 @@ async function switchesUnchanged(
     return { ok: false, statusCode: 409, error: "worksheet_blocked", detail: "The map change moved a delivery switch or cutoff." };
   }
   return null;
+}
+
+/**
+ * True when two assignment lists write the same cells. Only the fields
+ * `customRowProjection` reads are compared; `explicit` and `code` describe the
+ * editor's resolution state and do not change a cell.
+ */
+function projectsSameCells(left: readonly ColumnAssignment[], right: readonly ColumnAssignment[]): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((column, index) => {
+    const other = right[index];
+    return (
+      other != null &&
+      column.sheetHeader === other.sheetHeader &&
+      column.columnIndex === other.columnIndex &&
+      column.formula === other.formula &&
+      column.decision === other.decision &&
+      column.transform === other.transform &&
+      (column.target?.sourceField ?? null) === (other.target?.sourceField ?? null)
+    );
+  });
 }
 
 function sampleFromStored(value: Prisma.JsonValue): string[] {

@@ -575,3 +575,112 @@ test("a delivered intake note is readable and is not posted again on retry", asy
   assert.equal(retry.calls.some((call) => call.url.includes("/notes")), false);
   assert.equal(replayed.noteResult, "persisted");
 });
+
+/**
+ * Recovery idempotency for the two operations that previously had no
+ * completed-receipt guard. These assert on the recorded HTTP calls, because
+ * the risk is a real second write to GoHighLevel, not a wrong status.
+ */
+
+const COMPLETED_CONTACT: VetOperationReceipt = {
+  operation: "contact",
+  idempotencyKey: "idem_recovery:contact",
+  outcome: "completed",
+  externalId: "contact_kept",
+  httpStatus: 200,
+};
+
+function opportunityCalls(calls: Call[]): Call[] {
+  return calls.filter((call) => call.url.includes("/opportunities"));
+}
+
+function ownerCalls(calls: Call[]): Call[] {
+  return calls.filter(
+    (call) => call.method === "PUT" && call.url.includes("/contacts/") && call.body !== null && "assignedTo" in call.body
+  );
+}
+
+test("a completed opportunity is not created a second time on resume", async () => {
+  arm();
+  const { deps, calls } = depsFrom(okHandler);
+  const result = await executeLiveCanaryGhlSteps(makeCtx(), "idem_recovery", deps, {
+    emitLifecycle: async () => {},
+    priorReceipts: [
+      COMPLETED_CONTACT,
+      {
+        operation: "opportunity",
+        idempotencyKey: "idem_recovery:opportunity",
+        outcome: "completed",
+        externalId: "opp_existing",
+        httpStatus: 200,
+      },
+    ],
+  });
+  assert.deepEqual(opportunityCalls(calls), []);
+  assert.equal(result.opportunityIdGhl, "opp_existing");
+  const step = result.stepOutcomes.find((entry) => entry.stepType === "create_or_update_opportunity");
+  assert.equal(step?.status, "succeeded");
+  assert.equal(step?.externalId, "opp_existing");
+  assert.equal(step?.externalCallExecuted, false);
+});
+
+test("an opportunity with an unknown outcome is not created again and fails the run", async () => {
+  arm();
+  const { deps, calls } = depsFrom(okHandler);
+  const result = await executeLiveCanaryGhlSteps(makeCtx(), "idem_recovery_amb", deps, {
+    emitLifecycle: async () => {},
+    priorReceipts: [
+      COMPLETED_CONTACT,
+      {
+        operation: "opportunity",
+        idempotencyKey: "idem_recovery_amb:opportunity",
+        outcome: "ambiguous",
+        externalId: null,
+        httpStatus: null,
+      },
+    ],
+  });
+  assert.deepEqual(opportunityCalls(calls), []);
+  assert.equal(result.runStatus, "failed");
+  const step = result.stepOutcomes.find((entry) => entry.stepType === "create_or_update_opportunity");
+  assert.equal(step?.status, "failed");
+  assert.equal(step?.errorCode, "hold_ambiguous");
+  assert.equal(step?.externalCallExecuted, false);
+});
+
+test("a completed owner assignment is not written over on resume", async () => {
+  arm();
+  const { deps, calls } = depsFrom(okHandler);
+  const result = await executeLiveCanaryGhlSteps(makeCtx(), "idem_recovery_owner", deps, {
+    emitLifecycle: async () => {},
+    priorReceipts: [
+      COMPLETED_CONTACT,
+      {
+        operation: "owner",
+        idempotencyKey: "idem_recovery_owner:owner",
+        outcome: "completed",
+        externalId: "contact_kept",
+        httpStatus: 200,
+      },
+    ],
+  });
+  // Whoever owns this contact now keeps it: the destination default is not
+  // re-asserted over a human reassignment made since the first attempt.
+  assert.deepEqual(ownerCalls(calls), []);
+  const step = result.stepOutcomes.find((entry) => entry.stepType === "assign_owner");
+  assert.equal(step?.status, "succeeded");
+  assert.equal(step?.externalCallExecuted, false);
+});
+
+test("a first attempt still creates the opportunity and assigns the owner", async () => {
+  // The guards must only suppress a repeat. With no prior receipts both
+  // operations run exactly once.
+  arm();
+  const { deps, calls } = depsFrom(okHandler);
+  const result = await executeLiveCanaryGhlSteps(makeCtx(), "idem_recovery_first", deps, {
+    emitLifecycle: async () => {},
+  });
+  assert.equal(opportunityCalls(calls).length, 1);
+  assert.equal(ownerCalls(calls).length, 1);
+  assert.equal(result.opportunityIdGhl, "opp_1");
+});

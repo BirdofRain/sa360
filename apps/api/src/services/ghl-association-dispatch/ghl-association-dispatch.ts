@@ -337,13 +337,29 @@ async function findRunForDecision(decisionId: string | null): Promise<RunLookup 
   const run = await prisma.ghlLiveDeliveryRun.findFirst({
     where: { routingDryRunDecisionId: decisionId },
     orderBy: { startedAt: "desc" },
-    include: { stepRuns: { select: { errorCode: true, responseRedactedJson: true } } },
+    include: {
+      stepRuns: {
+        // stepType, status, and externalId resolve a step to its operation and
+        // carry the id a recovery reuses. Selecting only the error and the
+        // response made a completed external write look ambiguous.
+        select: {
+          stepType: true,
+          status: true,
+          externalId: true,
+          errorCode: true,
+          responseRedactedJson: true,
+        },
+      },
+    },
   });
   if (!run) return null;
   return {
     id: run.id,
     status: run.status,
     stepRuns: run.stepRuns.map((step) => ({
+      stepType: step.stepType,
+      status: step.status,
+      externalId: step.externalId,
       errorCode: step.errorCode,
       responseRedactedJson: step.responseRedactedJson,
     })),

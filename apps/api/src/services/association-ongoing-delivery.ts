@@ -29,6 +29,7 @@ import {
 } from "./destination-readiness.service.js";
 import { ROUTING_AUTHORITY_SOURCE_ASSOCIATION } from "./routing-source-association.service.js";
 import {
+  clientStatusAllowsUnattendedGhlDelivery,
   DELIVER_ONE_GHL_TEST,
   isPersistedLiveDestination,
   ongoingRunDisposition,
@@ -55,6 +56,8 @@ export type AssociationDeliveryResult = {
 
 type DestinationFacts = {
   clientDisplayName: string;
+  /** `ClientAccountStatus`. Required so a new caller cannot omit it and skip the gate. */
+  clientStatus: string;
   locationId: string;
   workflowId: string | null;
   workflowTriggerMode: string | null;
@@ -237,6 +240,15 @@ export async function deliverConfirmedAssociationIfActivated(
     ) {
       return quiet("destination_not_activated");
     }
+    const status = facts.clientStatus.trim();
+    if (!clientStatusAllowsUnattendedGhlDelivery(status)) {
+      logger.info("association_ghl.client_not_active", {
+        sourceLeadEventId: input.sourceLeadEventId,
+        clientAccountId,
+        clientStatus: status,
+      });
+      return quiet("client_not_active", facts);
+    }
     const blocked = destinationReadyForWrite(facts, locationId);
     if (blocked) return quiet(blocked, facts);
     if (!(await deps.runtimeCanExecute())) {
@@ -355,6 +367,12 @@ function realAssociationDeliveryDeps(): AssociationDeliveryDeps {
         id: run.id,
         status: run.status,
         stepRuns: run.stepRuns.map((step) => ({
+          // stepType, status, and externalId are what resolve a step to its
+          // operation. Dropping them made every unmapped step read as an
+          // ambiguous contact and discarded the id a recovery needs to reuse.
+          stepType: step.stepType,
+          status: step.status,
+          externalId: step.externalId,
           errorCode: step.errorCode,
           responseRedactedJson: step.responseRedactedJson,
         })),
@@ -439,6 +457,7 @@ async function loadDestinationFacts(clientAccountId: string): Promise<Destinatio
   }
   return {
     clientDisplayName: client.clientDisplayName,
+    clientStatus: client.status,
     locationId,
     workflowId: destination.destinationWorkflowIdGhl,
     workflowTriggerMode: destination.workflowTriggerMode,

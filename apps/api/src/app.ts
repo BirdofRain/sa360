@@ -71,6 +71,7 @@ import { adminMetaLeadgenRoutes } from "./routes/admin-meta-leadgen.js";
 import { adminMetaCaptureRoutes } from "./routes/admin-meta-capture.js";
 import { adminMetaLeadgenSubscriptionRoutes } from "./routes/admin-meta-leadgen-subscription.js";
 import { adminMetaReviewRoutes } from "./routes/admin-meta-review.js";
+import { adminMetaHistoricalRecoveryRoutes } from "./routes/admin-meta-historical-recovery.js";
 import { adminLeadCaptureTrustRoutes } from "./routes/admin-leadcapture-trust.js";
 import { adminFulfillmentExecutionRoutes } from "./routes/admin-fulfillment-execution.js";
 import { adminFulfillmentOpsRoutes } from "./routes/admin-fulfillment-ops.js";
@@ -172,6 +173,7 @@ export async function buildApp() {
   await app.register(adminMetaCaptureRoutes, { prefix: "/admin/v1" });
   await app.register(adminMetaLeadgenSubscriptionRoutes, { prefix: "/admin/v1" });
   await app.register(adminMetaReviewRoutes, { prefix: "/admin/v1" });
+  await app.register(adminMetaHistoricalRecoveryRoutes, { prefix: "/admin/v1" });
   await app.register(adminLeadCaptureTrustRoutes, { prefix: "/admin/v1" });
   await app.register(adminFulfillmentExecutionRoutes, { prefix: "/admin/v1" });
   await app.register(adminFulfillmentOpsRoutes, { prefix: "/admin/v1" });

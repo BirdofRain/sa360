@@ -178,7 +178,13 @@ ROLLBACK;
 Expected safety result: `transaction_read_only = on`. For a physical streaming
 replica, `is_physical_replica = true`. This query discloses no consumer data.
 
-## 1. Corrected aggregate impact audit — authorization candidate
+## 1. Corrected aggregate impact audit — SUPERSEDED, do not execute
+
+> **Superseded by Section 6.** This statement timed out twice against production
+> at the approved 30-second limit. It is retained only as the definition of
+> record for the metrics. Execute
+> `aged-inventory-replica-impact-optimized.sql` instead, which computes the same
+> ten metric blocks with identical results.
 
 This is the statement Samuel should authorize. It corrects the reported R01
 draft defects:
@@ -1450,3 +1456,208 @@ Return only:
 Do not return consumer payloads, names, email addresses, phone numbers,
 fingerprints, event/inventory/allocation/package identifiers, CSV content, or
 row-level samples.
+
+## 6. Optimized query pack — replaces Section 1 after two production timeouts
+
+R01 reached production through the existing `sa360-api` console and ran the
+Section 1 statement twice. Both attempts hit the approved 30-second
+`statement_timeout`. Production stayed healthy, nothing was written, and no
+aggregate was returned. Section 1 above is retained for history; **execute
+`aged-inventory-replica-impact-optimized.sql` instead.**
+
+Metric definitions are unchanged. Every predicate, threshold, tier boundary,
+price, label, and output key is carried over verbatim. What changed is which
+rows each metric is computed over and how many times the corpus is traversed.
+
+### 6.1 Why Section 1 could not finish
+
+Section 1 builds one `classified` CTE over **every** inventory row, joined to
+five other tables with roughly thirty computed columns, and then references that
+CTE eight times. PostgreSQL materializes a CTE referenced more than once, so the
+whole corpus is written to a work area with all thirty columns and read back
+repeatedly. At the default 4 MB `work_mem` that spills.
+
+Four problems compound:
+
+1. **No filter pushdown.** `is_selection_prefilter_before` already requires
+   `inventoryClass = 'aged' AND status = 'available'`, so almost every metric is
+   scoped to a small slice of the table. Section 1 computes it as a boolean
+   *column* over the full table instead of a WHERE clause, so the planner cannot
+   use `LeadInventoryItem(inventoryClass, status)` and scans everything.
+2. **`LeadProof` and `LeadVerificationResult` are joined for every inventory
+   row** even though they feed only `live_facet_impact`. The plan shows
+   parallel sequential scans of both. Their `leadUid` columns are unique, so
+   these should be index lookups for the few rows that need them.
+3. **`active_holds` reduces the entire allocation table up front.** A
+   `SELECT DISTINCT` plus a hash aggregate over every held allocation, then a
+   LEFT JOIN, where the metric only asks whether *a* hold exists.
+4. **The package-membership join multiplies against the full corpus.** The plan
+   estimates a **266-million-row** hash join between the expanded package
+   membership and `classified`, plus a 20.5-million-row incremental sort. This
+   is the single largest contributor.
+
+Measured planner cost of the whole statement at a 4-million-row fixture:
+**239,678,138** across **143 plan nodes**.
+
+### 6.2 What each metric actually needs
+
+Mapping every metric to its minimal row scope is what makes the work bounded.
+Only two metric families are defined over rows outside aged-and-available
+inventory, and they are isolated into their own blocks.
+
+| Metric block | Minimal scope | Tables | Seeded by |
+| --- | --- | ---: | --- |
+| Q1 `inventory_scope` | aged, any status | 2 | `LeadInventoryItem(inventoryClass, status)` |
+| Q2 `open_reservation_impact` | open allocations | 4 | `LeadAllocation.status`, then primary keys |
+| Q3 `unreleased_package_impact` | undelivered packages | 5 | `LeadDeliveryExportPackage(spreadsheetDeliveredAt)` |
+| Q4 prefilter, tiers, imports, omissions | aged **and** available | 3 | `LeadInventoryItem(inventoryClass, status)` |
+| Q5 `live_facet_impact` | aged **and** available | 6 | same, with proof/verification by unique `leadUid` |
+| Q6 `disputed_188_leadcapture_cohort` | all classes | 3 | `LeadInventoryItem(originClientAccountId)` |
+| Q7 `receipt_evidence` | all classes | 3 | unavoidable whole-corpus scan |
+
+No new index is required and none was added. Q6 relies on a btree serving
+`originClientAccountId IS NULL`, which PostgreSQL supports because it indexes
+nulls.
+
+### 6.3 Why the rewrite is result-identical
+
+Three transformations do the work, and each is equivalence-preserving rather
+than approximate:
+
+- **A computed boolean column becomes a WHERE clause.** `COUNT(*) FILTER
+  (WHERE expr)` and `WHERE expr` both discard rows where `expr` is false *and*
+  rows where it is null, so moving an AND-chain of predicates from a projected
+  column into WHERE cannot change a count. This is what allows the index seek.
+- **The hold reduction becomes `NOT EXISTS`.** `has_active_hold` was
+  `h.item_id IS NOT NULL` against a pre-reduced DISTINCT set, which is never
+  null, so `NOT has_active_hold` and `NOT EXISTS (...)` agree on every row.
+  `NOT EXISTS` also stops at the first matching allocation.
+- **A redundant `SELECT DISTINCT` is dropped.** Every package metric is already
+  a `COUNT(DISTINCT ...)`, so deduplicating membership rows beforehand cannot
+  change a result. This removed roughly 2.2 million units of planner cost and is
+  the largest single saving in Q3. The fixture that repeats one allocation id
+  inside a package still yields an exact membership count of one.
+
+The `LEFT JOIN` to `SourceLeadEvent` is deliberately kept even though
+`LeadInventoryItem.sourceLeadEventId` is `NOT NULL` and unique, which makes it
+provably an inner join in production and makes the `missing_linked_event`
+receipt class unreachable there. Converting it would be faster to plan but would
+silently change that metric's definition, so it stays.
+
+### 6.4 Validation
+
+`scripts/validate-aged-inventory-query-pack.py` runs **both** implementations
+against identical fixtures and compares all ten metric blocks key by key. The
+fixtures are throwaway schemas in the local `sa360_test` database whose tables
+are created with `CREATE TABLE ... WITH NO DATA` from the real public tables, so
+column types match while constraints are absent and production-unreachable cases
+stay representable. **Index definitions are copied from the real tables,** so
+neither implementation sees an index production lacks. Nothing outside the
+fixture schemas is written, and both schemas are dropped afterwards.
+
+Scenario A covers the same thirteen boundary cases the Section 1 validation
+used: 59 days fails the gate while exactly 60 and 61 pass, a null receipt, an
+inventory row whose linked event does not exist, an implausibly future receipt,
+a historical CSV import, a rejected proof, a failed verification, exhausted
+fulfillment capacity, an open reservation, exact unreleased package membership,
+a delivered package excluded from the unreleased count, repeated allocation ids
+inside one package, a non-array JSON membership value, and the disputed #188
+LeadCapture cohort.
+
+Nine of the Section 1 fixture numbers reproduce exactly, which is the evidence
+that no definition moved:
+
+| Metric | Section 1 | Optimized pack |
+| --- | ---: | ---: |
+| Selection prefilter before / after | 9 / 3 | 9 / 3 |
+| Removed by linked-receipt gate | 6 | 6 |
+| Removed estimated list value | 2,100 cents | 2,100 cents |
+| Removed `COMMERCE_3_6_MO` | 5 rows / 2,000 cents | 5 rows / 2,000 cents |
+| Removed `COMMERCE_12_MO_PLUS` | 1 row / 100 cents | 1 row / 100 cents |
+| Historical imports before / after | 1 / 0 | 1 / 0 |
+| Missing event / missing timestamp / future | 1 / 1 / 1 | 1 / 1 / 1 |
+| Unreleased packages / exact allocations | 2 / 2 | 2 / 2 |
+| Affected unreleased packages / allocations | 1 / 1 | 1 / 1 |
+
+Scenario B is randomized at volume. Both implementations agreed on all ten
+metric blocks at every size tested.
+
+| Inventory rows | Original, one statement | Pack total | Pack slowest block |
+| ---: | ---: | ---: | ---: |
+| 18 (boundary) | 0.04 s | 0.23 s | 0.04 s |
+| 5,000 | 0.59 s | 0.36 s | 0.13 s |
+| 300,000 | 4.04 s | 1.61 s | 0.48 s |
+| 1,500,000 | 11.42 s | 7.09 s | 2.03 s |
+| **4,000,000** | **40.08 s — exceeds the 30 s limit** | 20.35 s | **5.92 s** |
+
+The 4-million-row row is the reproduction of the production failure: the
+original exceeds the approved timeout on the same data where the pack's slowest
+block finishes in under six seconds, leaving roughly five times headroom. The
+pack total is larger than the slowest block because the blocks run in sequence,
+but the 30-second limit applies per statement, which is what the split changes.
+
+Planner cost at the 4-million-row fixture:
+
+| Statement | Total cost | Nodes |
+| --- | ---: | ---: |
+| Original, single statement | 239,678,138 | 143 |
+| Q1 inventory scope | 129,378 | 13 |
+| Q2 open reservations | 208,012 | 21 |
+| Q3 unreleased packages | 5,506,288 | 28 |
+| Q4 prefilter / tiers / imports | 157,576 | 33 |
+| Q5 live facet | 165,540 | 28 |
+| Q6 disputed #188 | 150,517 | 19 |
+| Q7 receipt provenance census | 1,246,730 | 23 |
+| **Pack, sum of blocks** | **7,564,042** | — |
+| **Pack, worst single block** | **5,506,288** | — |
+
+That is a 31.7x reduction in total cost and a 43.5x reduction against the
+worst single statement the replica has to plan.
+
+Two caveats on these numbers. The fixture's JSON columns are empty while
+production payloads are not, so the original's full scans of `SourceLeadEvent`
+cost more in production than here and the real crossover volume is below four
+million rows. And the fixture has 205,000 undelivered export packages, which is
+far more than production should ever hold, so Q3's cost is pessimistic.
+
+### 6.5 Execution instructions for the operator
+
+1. Run `aged-inventory-replica-preflight.sql`. **Stop** if
+   `transaction_read_only` is not `on`, or if `pg_is_in_recovery` is not `true`
+   unless Samuel separately approved a non-recovery replica.
+2. Record the `evaluated_at` the preflight returned and replace the
+   `REPLACE_WITH_PREFLIGHT_EVALUATED_AT` placeholder at the top of
+   `aged-inventory-replica-impact-optimized.sql` with it. This matters: the
+   combined statement evaluated every metric at one `CURRENT_TIMESTAMP`, whereas
+   these blocks run minutes apart, so an unpinned boundary makes the 60-day
+   cutoff drift between blocks and the totals stop reconciling.
+3. Run `psql "$REPLICA_URL" -f docs/validation/aged-inventory-replica-impact-optimized.sql`.
+   Each block opens its own `REPEATABLE READ READ ONLY` transaction, sets
+   `statement_timeout = '30s'`, `lock_timeout = '2s'` and
+   `idle_in_transaction_session_timeout = '45s'`, and ends in `ROLLBACK`.
+4. Blocks are ordered cheapest first and are independent. A block that exceeds
+   30 seconds aborts only itself; the rest still return. Any single block can be
+   run alone once the `\set` on line 1 has been applied.
+5. **Do not raise the timeout.** If Q7 alone times out, report the other six
+   blocks and record the receipt provenance census as not obtained. It is the
+   only block defined over the whole corpus and the only one that cannot be
+   bounded without changing its definition.
+6. Retain only the aggregate rows. Every block emits a single `metric_block`
+   label and one `jsonb` value; none selects a consumer identifier, name, email,
+   phone, address, payload, or fingerprint value. The fingerprint metric counts
+   nulls and emits no fingerprint.
+7. Report a timeout or cancellation as an **incomplete assessment, not zero
+   impact**.
+8. Nothing follows automatically from the result. No reservation, package,
+   price, timestamp, cache, migration, merge, or deployment action is authorized
+   by it.
+
+### 6.6 Reading the output
+
+`selection_prefilter_impact` and `live_facet_impact` keep their original
+labels and remain **selection prefilters, not canonical buyer eligibility**.
+`canonical_eligibility_omissions.canonical_buyer_eligible_count` is still
+deliberately `NULL`, and the predicate list it carries names what the runtime
+buyer classifier still applies on top. `inventory_scope` remains a status
+census. `removed_estimated_list_value_cents` is inventory list value only and is
+not evidence of revenue loss.

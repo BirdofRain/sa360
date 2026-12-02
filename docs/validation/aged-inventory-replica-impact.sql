@@ -1,3 +1,17 @@
+-- SUPERSEDED — DO NOT EXECUTE AGAINST PRODUCTION.
+--
+-- This statement timed out twice against production at the approved 30-second
+-- statement_timeout. Production stayed healthy, nothing was written, and no
+-- aggregate was returned.
+--
+-- Run aged-inventory-replica-impact-optimized.sql instead. It computes the same
+-- ten metric blocks from the same definitions and is validated to return
+-- identical results; see aged-inventory-replica-query-pack.md section 6.
+--
+-- This file is kept as the definition of record for the metrics, and as the
+-- reference implementation that the optimized pack is differentially tested
+-- against by scripts/validate-aged-inventory-query-pack.py.
+
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '2s';

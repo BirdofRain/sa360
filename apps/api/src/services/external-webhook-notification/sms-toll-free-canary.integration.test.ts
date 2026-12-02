@@ -297,6 +297,73 @@ test("recipient opt-in keeps phone, consent, handset proof, and STOP apart", asy
   await callbacks.close();
 });
 
+test("signed Advanced Opt-Out OptOutType=STOP suppresses without trusting unsigned or non-stop types", async () => {
+  assertSafeTestDatabaseUrl(process.env.SA360_TEST_DATABASE_URL);
+  const clientAccountId = await createClient();
+  const phone = "+15555551911";
+  await enroll(clientAccountId, phone);
+  const env = optInEnv(clientAccountId);
+  const callbacks = Fastify();
+  await callbacks.register(externalWebhookNoticeCallbackRoutes, {
+    statusUrl: STATUS_URL,
+    inboundUrl: INBOUND_URL,
+    authToken: TOKEN,
+    env,
+  });
+  async function postInbound(params: Record<string, string>, signature = twilioRequestSignature(INBOUND_URL, params, TOKEN)) {
+    return callbacks.inject({
+      method: "POST",
+      url: "/integrations/twilio/external-webhook-notice/inbound",
+      headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": signature },
+      payload: new URLSearchParams(params).toString(),
+    });
+  }
+  async function preference() {
+    return prisma.clientDeliveryNotificationPreference.findUniqueOrThrow({ where: { clientAccountId } });
+  }
+
+  const unsigned = await postInbound({ From: phone, Body: "HELP", OptOutType: "STOP" }, "not-a-valid-signature");
+  assert.equal(unsigned.statusCode, 403);
+  assert.equal((await preference()).smsSuppressionState, "clear");
+
+  for (const params of [
+    { From: phone, Body: "HELP", OptOutType: "HELP" },
+    { From: phone, Body: "START", OptOutType: "START" },
+    { From: phone, Body: "hello", OptOutType: "MAYBE" },
+  ]) {
+    const ignored = await postInbound(params);
+    assert.equal(ignored.statusCode, 200);
+    assertEmptyInboundTwiml(ignored);
+    const row = await preference();
+    assert.equal(row.smsSuppressionState, "clear");
+    assert.equal(row.smsEnabled, true);
+  }
+
+  const optOutTypeStop = await postInbound({ From: phone, Body: "HELP", OptOutType: "STOP" });
+  assert.equal(optOutTypeStop.statusCode, 200);
+  assertEmptyInboundTwiml(optOutTypeStop);
+  const suppressed = await preference();
+  assert.equal(suppressed.smsSuppressionState, "suppressed");
+  assert.equal(suppressed.smsEnabled, false);
+  assert.ok(suppressed.smsSuppressedAt);
+
+  const repeated = await postInbound({ From: phone, Body: "anything", OptOutType: "stop" });
+  assert.equal(repeated.statusCode, 200);
+  assertEmptyInboundTwiml(repeated);
+  const afterRepeated = await preference();
+  assert.equal(afterRepeated.smsSuppressionState, "suppressed");
+  assert.equal(afterRepeated.smsSuppressedAt?.getTime(), suppressed.smsSuppressedAt?.getTime());
+  assert.equal(afterRepeated.revision, suppressed.revision);
+
+  const startAfterStop = await postInbound({ From: phone, Body: "START", OptOutType: "START" });
+  assert.equal(startAfterStop.statusCode, 200);
+  assertEmptyInboundTwiml(startAfterStop);
+  const afterStart = await preference();
+  assert.equal(afterStart.smsSuppressionState, "suppressed");
+  assert.equal(afterStart.smsEnabled, false);
+  await callbacks.close();
+});
+
 test("a canary cannot discover history or send email, and it places at most one SMS", async () => {
   assertSafeTestDatabaseUrl(process.env.SA360_TEST_DATABASE_URL);
   const sandbox = await createClient();

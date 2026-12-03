@@ -241,7 +241,7 @@ describe("LO-1055 selection inventory funnel", { skip: !runIntegration }, () => 
         status: "normalized",
         rawPayloadJson: { importRequestId: "lo1055", rowNumber: 0 },
         normalizedPayloadJson: {},
-        receivedAt: new Date(),
+        receivedAt: daysAgo(61),
       },
       update: {},
     });
@@ -310,7 +310,7 @@ describe("LO-1055 selection inventory funnel", { skip: !runIntegration }, () => 
             generatedAt: daysAgo(spec.ageDays ?? 45).toISOString(),
             importClass: "aged_inventory_csv",
           },
-          receivedAt: new Date(),
+          receivedAt: daysAgo(61),
         },
         update: {
           normalizedPayloadJson: payload,

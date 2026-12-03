@@ -45,6 +45,7 @@ type FakeItem = {
   leadAllocations: Allocation[];
   sourceLeadEvent: {
     id: string;
+    receivedAt: Date;
     sourceProvider: string;
     sourceCampaignId: string | null;
     normalizedPayloadJson: unknown;
@@ -87,6 +88,7 @@ function makeItem(input: {
   allocations?: Allocation[];
   nicheKey?: string;
   state?: string;
+  intakeAgeDays?: number;
 }): FakeItem {
   const body = payload(input.phone, input.email ?? `${input.id}@example.test`);
   return {
@@ -106,6 +108,7 @@ function makeItem(input: {
     leadAllocations: input.allocations ?? [],
     sourceLeadEvent: {
       id: `evt-${input.id}`,
+      receivedAt: daysAgo(input.intakeAgeDays ?? 61),
       sourceProvider: input.provider ?? "manual_import",
       sourceCampaignId: input.campaignId ?? null,
       normalizedPayloadJson: body,
@@ -113,6 +116,35 @@ function makeItem(input: {
       enrichmentMetadataJson: {},
     },
   };
+}
+
+function matchesSourceEventWhere(
+  event: FakeItem["sourceLeadEvent"],
+  where: Record<string, unknown> | undefined
+): boolean {
+  if (!where) return true;
+  for (const [key, value] of Object.entries(where)) {
+    if (key === "AND") {
+      const clauses = Array.isArray(value) ? value : [value];
+      if (
+        !clauses.every((clause) =>
+          matchesSourceEventWhere(event, clause as Record<string, unknown>)
+        )
+      ) {
+        return false;
+      }
+      continue;
+    }
+    if (key === "OR") continue;
+    if (key === "NOT") continue;
+    if (key === "receivedAt") {
+      const spec = value as { lte?: Date };
+      if (spec.lte && event.receivedAt.getTime() > spec.lte.getTime()) return false;
+      continue;
+    }
+    if (key === "sourceProvider" && event.sourceProvider !== value) return false;
+  }
+  return true;
 }
 
 function matchesWhere(item: FakeItem, where: Record<string, unknown> | undefined): boolean {
@@ -154,10 +186,12 @@ function matchesWhere(item: FakeItem, where: Record<string, unknown> | undefined
       continue;
     }
     if (key === "sourceLeadEvent") {
-      const spec = value as { sourceProvider?: string };
-      if (spec.sourceProvider && item.sourceLeadEvent.sourceProvider !== spec.sourceProvider) {
-        return false;
-      }
+      if (
+        !matchesSourceEventWhere(
+          item.sourceLeadEvent,
+          value as Record<string, unknown>
+        )
+      ) return false;
       continue;
     }
     if (key === "normalizedState") {
@@ -458,6 +492,37 @@ test("same-origin stamp is excluded and unrelated origin stays eligible", async 
   assert.equal(json.includes("Lee"), false);
   assert.equal(json.includes("@example.test"), false);
   assert.equal(json.includes("normalizedPayloadJson"), false);
+});
+
+test("buyer availability applies the exact 60-day linked-receipt boundary", async () => {
+  const { result } = await lookup([
+    makeItem({
+      id: "intake-59",
+      ageDays: 180,
+      intakeAgeDays: 59,
+      phone: "+14045550959",
+      origin: "client_unrelated",
+    }),
+    makeItem({
+      id: "intake-60",
+      ageDays: 180,
+      intakeAgeDays: 60,
+      phone: "+14045550960",
+      origin: "client_unrelated",
+    }),
+    makeItem({
+      id: "intake-61",
+      ageDays: 180,
+      intakeAgeDays: 61,
+      phone: "+14045550961",
+      origin: "client_unrelated",
+    }),
+  ]);
+
+  const report = ok(result);
+  assert.equal(report.eligibleTotal, 2);
+  assert.equal(report.exclusionReasons.intakeAgeIneligible.count, 1);
+  assert.equal(report.exclusionReasons.intakeAgeIneligible.countSemantics, "exact");
 });
 
 test("unknown and unconfirmed origin is eligible for different buyers", async () => {

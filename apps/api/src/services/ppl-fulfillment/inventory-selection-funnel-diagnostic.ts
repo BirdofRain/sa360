@@ -53,6 +53,7 @@ import {
 } from "./inventory-selection.service.js";
 import { calculateInventoryAgeDays } from "../lead-inventory/lead-inventory-age.js";
 import { resolveCommerceAgeBucketKey } from "./commerce-age-buckets.js";
+import { evaluateAgedSaleEligibility } from "./aged-sale-eligibility.js";
 
 const FUNNEL_PAGE_SIZE = 400;
 const FUNNEL_MAX_SCAN_ROWS = 50_000;
@@ -124,6 +125,7 @@ export type InventorySelectionFunnelReport = {
     status: InventoryFunnelStatusBreakdown;
     commerceExcludedAt: { set: number; null: number };
     commerceIncluded: number;
+    intakeAgeIneligible: number;
     validIdentity: number;
     invalidIdentity: number;
     buyerReady: InventoryFunnelBuyerReadyBreakdown;
@@ -191,6 +193,7 @@ type FunnelScanRow = {
   inventoryLot: { supplierAccountId: string | null; status: string };
   sourceLeadEvent: {
     id: string;
+    receivedAt: Date;
     sourceProvider?: string | null;
     sourceCampaignId?: string | null;
     normalizedPayloadJson: Prisma.JsonValue;
@@ -401,6 +404,7 @@ export async function diagnosePplInventorySelection(
         sourceLeadEvent: {
           select: {
             id: true,
+            receivedAt: true,
             sourceProvider: true,
             sourceCampaignId: true,
             normalizedPayloadJson: true,
@@ -484,6 +488,7 @@ function emptyFlow() {
     afterSameBuyer: 0,
     withinSelectionDuplicate: 0,
     finalEligible: 0,
+    intakeAgeIneligible: 0,
     eligibleMissingConsumerAge: 0,
     blockedSolelyByMissingConsumerAge: 0,
     recoverableStoredConsumerAge: 0,
@@ -553,6 +558,14 @@ async function classifyRow(
   const ageDays = calculateInventoryAgeDays(row.generatedAt, input.evaluatedAt);
   const bucket = resolveCommerceAgeBucketKey(ageDays);
   if (!matchesCommerceAgeBucketFilter(bucket, input.commerceAgeBucketKeys, ageDays)) return;
+  const agedSaleEligibility = evaluateAgedSaleEligibility({
+    firstSa360EntryAt: row.sourceLeadEvent.receivedAt,
+    evaluatedAt: input.evaluatedAt,
+  });
+  if (!agedSaleEligibility.eligible) {
+    flow.intakeAgeIneligible += 1;
+    return;
+  }
 
   const protectedHit = isItemExcludedByProtectedAgents(
     { inventoryLot: row.inventoryLot, sourceLeadEvent: row.sourceLeadEvent },
@@ -691,6 +704,7 @@ function buildReport(input: {
     status: input.counts.status,
     commerceExcludedAt: { set: input.counts.commerceSet, null: input.counts.commerceNull },
     commerceIncluded: input.counts.commerceIncluded,
+    intakeAgeIneligible: input.flow.intakeAgeIneligible,
     validIdentity: input.flow.validIdentity,
     invalidIdentity: input.flow.invalidIdentity,
     buyerReady: input.flow.buyerReady,
@@ -713,6 +727,10 @@ function buildReport(input: {
     ["active_lot", stages.activeLot],
     ["status_available", stages.status.available],
     ["commerce_included", stages.commerceIncluded],
+    [
+      "minimum_sa360_dwell",
+      Math.max(0, stages.commerceIncluded - stages.intakeAgeIneligible),
+    ],
     ["valid_identity", stages.validIdentity],
     ["buyer_ready", stages.buyerReady.ready],
     ["protected_agent", stages.afterProtectedAgent],

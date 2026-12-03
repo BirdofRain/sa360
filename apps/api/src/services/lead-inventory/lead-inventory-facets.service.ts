@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { isCanonicalUsStateCode } from "@sa360/shared";
 
 import { commerceNicheSqlPredicate } from "../commerce/commerce-niche-match.js";
+import { agedSaleFirstEntryCutoff } from "../ppl-fulfillment/aged-sale-eligibility.js";
 
 import {
   createAdminRouteDiagnostics,
@@ -256,6 +257,7 @@ export async function aggregateLeadInventoryFacetCells(
   const ageBandCase = buildAgeBandCaseSql(ageBands);
   const filterSql = buildFilterSql(filters);
   const clockToleranceMs = LEAD_INVENTORY_CLOCK_TOLERANCE_MS;
+  const firstEntryCutoff = agedSaleFirstEntryCutoff(evaluatedAt);
 
   // Active holds are pre-aggregated once (DISTINCT item ids) then left-joined.
   // Avoids correlated EXISTS / SubPlans that force Sorted Aggregate over all inventory rows.
@@ -277,6 +279,7 @@ export async function aggregateLeadInventoryFacetCells(
         i."expiredAt",
         i."commerceExcludedAt",
         i."generatedAt",
+        e."receivedAt" AS first_sa360_entry_at,
         i."fulfillmentCount",
         i."maxFulfillments",
         lot.status AS lot_status,
@@ -324,6 +327,8 @@ export async function aggregateLeadInventoryFacetCells(
           AND ("expiredAt" IS NULL OR "expiredAt" > ${evaluatedAt}::timestamptz)
           AND "generatedAt" IS NOT NULL
           AND "generatedAt" <= (${evaluatedAt}::timestamptz + (${clockToleranceMs}::double precision * INTERVAL '1 millisecond'))
+          AND ${firstEntryCutoff}::timestamptz IS NOT NULL
+          AND first_sa360_entry_at <= ${firstEntryCutoff}::timestamptz
           AND "fulfillmentCount" < "maxFulfillments"
           AND proof_status NOT IN ('REJECTED', 'PROOF_MISSING')
           AND (

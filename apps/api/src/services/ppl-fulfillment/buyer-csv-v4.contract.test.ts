@@ -63,7 +63,10 @@ function allocation(input: {
     status: "reserved" as const,
     sourceLeadEventId: `evt_${input.id}`,
     leadInventoryItemId: `item_${input.id}`,
-    sourceLeadEvent: { normalizedPayloadJson: payload(input) },
+    sourceLeadEvent: {
+      receivedAt: new Date("2024-01-01T00:00:00.000Z"),
+      normalizedPayloadJson: payload(input),
+    },
     leadInventoryItem: {
       id: `item_${input.id}`,
       generatedAt: new Date(input.generatedAt),

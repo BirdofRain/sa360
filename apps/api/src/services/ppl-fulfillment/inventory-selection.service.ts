@@ -65,6 +65,10 @@ import {
   createSellPathOriginCache,
   evaluateSellPathOrigin,
 } from "./sell-path-origin.js";
+import {
+  agedSaleSourceEventWhere,
+  evaluateAgedSaleEligibility,
+} from "./aged-sale-eligibility.js";
 
 export const PPL_ALLOCATION_POLICY_VERSION = "ppl-aged-inventory-selection-v1";
 /** Production minimum requested quantity for PPL selection (no commercial floor). */
@@ -135,7 +139,11 @@ export type PplInventoryCandidate = {
   inventoryLot: Pick<InventoryLot, "supplierAccountId" | "status">;
   sourceLeadEvent: Pick<
     SourceLeadEvent,
-    "id" | "normalizedPayloadJson" | "rawPayloadJson" | "enrichmentMetadataJson"
+    | "id"
+    | "receivedAt"
+    | "normalizedPayloadJson"
+    | "rawPayloadJson"
+    | "enrichmentMetadataJson"
   >;
   ageDays: number;
   commerceAgeBucketKey: CommerceAgeBucketKey | null;
@@ -154,6 +162,8 @@ export type PplExclusionCounts = {
   invalidIdentity: number;
   unavailableInventory: number;
   ageBucketMismatch: number;
+  /** Has not completed 60 elapsed days since the inventory item's linked SA360 receipt. */
+  intakeAgeIneligible: number;
   commerceExcluded: number;
   /** Total buyer-ready rejections. The three consumer-age counters break this down. */
   notBuyerReady: number;
@@ -362,6 +372,7 @@ function emptyExclusionCounts(): PplExclusionCounts {
     invalidIdentity: 0,
     unavailableInventory: 0,
     ageBucketMismatch: 0,
+    intakeAgeIneligible: 0,
     commerceExcluded: 0,
     notBuyerReady: 0,
     originClient: 0,
@@ -437,6 +448,7 @@ type InventoryScanRow = LeadInventoryItem & {
   sourceLeadEvent: Pick<
     SourceLeadEvent,
     | "id"
+    | "receivedAt"
     | "sourceProvider"
     | "sourceCampaignId"
     | "normalizedPayloadJson"
@@ -622,7 +634,12 @@ export async function queryEligibleInventoryCandidatesBounded(
         normalizedState: { in: allowedStates },
         ...(excludeItemIds.size > 0 ? { id: { notIn: [...excludeItemIds] } } : {}),
         inventoryLot: { status: "active" },
-        sourceLeadEvent: companySheetsInternalPilotLeadExclusion(),
+        sourceLeadEvent: {
+          AND: [
+            companySheetsInternalPilotLeadExclusion(),
+            agedSaleSourceEventWhere(input.evaluatedAt),
+          ],
+        },
         AND: [ageGeneratedAtWhere, ...(cursorClause ? [cursorClause] : [])],
       },
       include: {
@@ -630,6 +647,7 @@ export async function queryEligibleInventoryCandidatesBounded(
         sourceLeadEvent: {
           select: {
             id: true,
+            receivedAt: true,
             sourceProvider: true,
             sourceCampaignId: true,
             normalizedPayloadJson: true,
@@ -663,6 +681,15 @@ export async function queryEligibleInventoryCandidatesBounded(
       }
       if (!isCanonicalUsStateCode(row.normalizedState)) {
         exclusionCounts.unavailableInventory += 1;
+        continue;
+      }
+
+      const agedSaleEligibility = evaluateAgedSaleEligibility({
+        firstSa360EntryAt: row.sourceLeadEvent.receivedAt,
+        evaluatedAt: input.evaluatedAt,
+      });
+      if (!agedSaleEligibility.eligible) {
+        exclusionCounts.intakeAgeIneligible += 1;
         continue;
       }
 
@@ -792,6 +819,7 @@ type LockedCandidateRow = {
   sourceRouteKey?: string | null;
   sourceProvider: string | null;
   sourceCampaignId: string | null;
+  receivedAt: Date | null;
   normalizedPayloadJson: Prisma.JsonValue;
   rawPayloadJson: Prisma.JsonValue;
   enrichmentMetadataJson: Prisma.JsonValue;
@@ -800,6 +828,8 @@ type LockedCandidateRow = {
 /** Thrown inside the reservation transaction when the age policy fails at commit time. */
 export const CONSUMER_AGE_REVALIDATION_FAILED = "consumer_age_revalidation_failed";
 export const BUYER_READY_REVALIDATION_FAILED = "buyer_ready_revalidation_failed";
+export const AGED_SALE_INTAKE_REVALIDATION_FAILED =
+  "aged_sale_intake_revalidation_failed";
 const ORIGIN_CLIENT_INELIGIBLE = "origin_client_ineligible";
 
 /**
@@ -827,6 +857,7 @@ async function revalidateCandidateUnderLock(
       e."sourceRouteKey",
       e."sourceProvider"::text AS "sourceProvider",
       e."sourceCampaignId",
+      e."receivedAt",
       e."normalizedPayloadJson",
       e."rawPayloadJson",
       e."enrichmentMetadataJson"
@@ -841,6 +872,13 @@ async function revalidateCandidateUnderLock(
   }
   if (isCompanySheetsInternalPilotLead(row)) {
     throw new Error("company_sheets_internal_pilot");
+  }
+  const agedSaleEligibility = evaluateAgedSaleEligibility({
+    firstSa360EntryAt: row.receivedAt,
+    evaluatedAt,
+  });
+  if (!agedSaleEligibility.eligible) {
+    throw new Error(AGED_SALE_INTAKE_REVALIDATION_FAILED);
   }
   const origin = await evaluateSellPathOrigin({
     originClientAccountId: row.originClientAccountId,
@@ -1237,6 +1275,14 @@ export async function selectAndReservePplReplacementCandidate(
         ok: false,
         code: "not_buyer_ready",
         reasons: [BUYER_READY_REVALIDATION_FAILED],
+        eligibleQuantity: eligible.length,
+      };
+    }
+    if (err instanceof Error && err.message === AGED_SALE_INTAKE_REVALIDATION_FAILED) {
+      return {
+        ok: false,
+        code: "shortage",
+        reasons: [AGED_SALE_INTAKE_REVALIDATION_FAILED],
         eligibleQuantity: eligible.length,
       };
     }
@@ -1963,6 +2009,26 @@ export async function commitPplInventorySelection(
             ok: false,
             code: "not_buyer_ready",
             reasons: [BUYER_READY_REVALIDATION_FAILED],
+            eligibleQuantity,
+            requestedQuantity,
+            selectedQuantity: 0,
+            shortfallQuantity: requestedQuantity,
+            exclusionCounts: scan.exclusionCounts,
+            diagnostics: buildScanDiagnostics({
+              requestedQuantity,
+              selectedQuantity: 0,
+              eligibleQuantity,
+              rowsScanned: scan.rowsScanned,
+              pagesRead: scan.pagesRead,
+              scanCeilingHit: scan.scanCeilingHit,
+            }),
+          };
+        }
+        if (err.message === AGED_SALE_INTAKE_REVALIDATION_FAILED) {
+          return {
+            ok: false,
+            code: "shortage",
+            reasons: [AGED_SALE_INTAKE_REVALIDATION_FAILED],
             eligibleQuantity,
             requestedQuantity,
             selectedQuantity: 0,

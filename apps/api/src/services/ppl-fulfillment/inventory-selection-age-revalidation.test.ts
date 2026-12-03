@@ -4,6 +4,7 @@ import { test } from "node:test";
 import type { PrismaClient } from "@prisma/client";
 
 import {
+  AGED_SALE_INTAKE_REVALIDATION_FAILED,
   CONSUMER_AGE_REVALIDATION_FAILED,
   commitPplInventorySelection,
 } from "./inventory-selection.service.js";
@@ -40,6 +41,7 @@ function makeItem(input: {
     inventoryLot: { supplierAccountId: "supplier_ok", status: "active" },
     sourceLeadEvent: {
       id: `evt-${input.id}`,
+      receivedAt: daysAgo(61, input.evaluatedAt),
       normalizedPayloadJson: {
         contact: {
           first_name: "Ty",
@@ -66,6 +68,7 @@ function buildFakeDb(input: {
   rawSql: string[];
   reservedIds: string[];
   lockedOriginClientAccountId?: string | null;
+  lockedReceivedAt?: Date;
 }) {
   const evaluatedAt = new Date();
   const items = [
@@ -103,6 +106,7 @@ function buildFakeDb(input: {
             originClientAccountId: input.lockedOriginClientAccountId ?? null,
             sourceProvider: "manual_import",
             sourceCampaignId: null,
+            receivedAt: input.lockedReceivedAt ?? daysAgo(61, new Date()),
           },
         ];
       }
@@ -166,6 +170,7 @@ async function commitWithPayloads(input: {
   lockedPayload: PayloadBag;
   idempotencyKey: string;
   lockedOriginClientAccountId?: string | null;
+  lockedReceivedAt?: Date;
 }) {
   const rawSql: string[] = [];
   const reservedIds: string[] = [];
@@ -175,6 +180,7 @@ async function commitWithPayloads(input: {
     rawSql,
     reservedIds,
     lockedOriginClientAccountId: input.lockedOriginClientAccountId,
+    lockedReceivedAt: input.lockedReceivedAt,
   });
   const previous = process.env.SA360_PPL_SELECTION_ENABLED;
   process.env.SA360_PPL_SELECTION_ENABLED = "true";
@@ -257,6 +263,21 @@ test("an age that disappeared after preview fails the commit closed", async () =
   assert.equal(result.selectedQuantity, 0);
   assert.equal(result.shortfallQuantity, 1);
   assert.deepEqual(reservedIds, [], "no partial reservation may remain");
+});
+
+test("reservation revalidates the 60-day linked-receipt boundary under lock", async () => {
+  const { result, reservedIds } = await commitWithPayloads({
+    scanPayload: ELIGIBLE,
+    lockedPayload: ELIGIBLE,
+    idempotencyKey: "intake-reval-under-60",
+    lockedReceivedAt: daysAgo(59, new Date()),
+  });
+
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.equal(result.code, "shortage");
+  assert.deepEqual(result.reasons, [AGED_SALE_INTAKE_REVALIDATION_FAILED]);
+  assert.deepEqual(reservedIds, []);
 });
 
 test("a DOB that crosses the maximum sellable age before reservation fails closed", async () => {

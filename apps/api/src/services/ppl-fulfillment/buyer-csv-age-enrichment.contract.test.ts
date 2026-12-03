@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 
 import {
+  BUYER_EXPORT_AGED_SALE_INTAKE_REQUIRED,
   BUYER_EXPORT_AGE_REQUIRED,
   SPREADSHEET_DELIVERY_CONFIRM_PHRASE,
   auditPackageAgeColumn,
@@ -41,6 +42,7 @@ type AllocationSpec = {
   /** Canonical LeadInventoryItem.normalizedState. */
   normalizedState?: string;
   nicheKey?: string;
+  receivedAt?: Date;
 };
 
 function allocation(spec: AllocationSpec) {
@@ -60,6 +62,7 @@ function allocation(spec: AllocationSpec) {
     sourceLeadEventId: `evt_${spec.id}`,
     leadInventoryItemId: `item_${spec.id}`,
     sourceLeadEvent: {
+      receivedAt: spec.receivedAt ?? new Date("2024-01-01T00:00:00.000Z"),
       normalizedPayloadJson: {
         contact: {
           first_name: "Ada",
@@ -136,6 +139,29 @@ function cell(csv: string, column: string, rowIndex = 1): string {
 }
 
 describe("buyer CSV export fails closed without consumer age", () => {
+  it("blocks preview before 60 elapsed days in SA360", async () => {
+    process.env.SA360_PPL_CSV_EXPORT_ENABLED = "true";
+    const preview = await previewBuyerCsvExport(
+      { orderId: "ord_1" },
+      exportDb([
+        allocation({
+          id: "young-intake",
+          age: 62,
+          receivedAt: new Date(Date.now() - 59 * 24 * 60 * 60 * 1000),
+        }),
+      ]) as never
+    );
+
+    assert.equal(preview.ok, false);
+    if (preview.ok) return;
+    assert.equal(preview.code, "buyer_export_aged_sale_intake_required");
+    assert.deepEqual(preview.details, {
+      rowCount: 1,
+      ineligibleCount: 1,
+      missingTimestampCount: 0,
+    });
+  });
+
   it("blocks preview when an allocation has no resolvable age", async () => {
     process.env.SA360_PPL_CSV_EXPORT_ENABLED = "true";
     const preview = await previewBuyerCsvExport(
@@ -685,6 +711,45 @@ describe("spreadsheet release requires a complete Age column", () => {
         blankAgeCells: 0,
       });
     }
+  });
+
+  it("blocks an unreleased package whose reserved inventory is under 60 intake days", async () => {
+    process.env.SA360_PPL_CSV_EXPORT_ENABLED = "true";
+    const packageRow = unreleasedPackage({
+      id: "pkg_young_intake",
+      csvContent: presented,
+      leadOrder: { nicheKey: "vet" },
+    });
+    const db = {
+      ...releaseDb(packageRow),
+      leadAllocation: {
+        findMany: async () => [
+          allocation({
+            id: "a",
+            age: 62,
+            receivedAt: new Date(Date.now() - 59 * 24 * 60 * 60 * 1000),
+          }),
+        ],
+      },
+    };
+
+    const result = await markSpreadsheetDelivered(
+      {
+        exportId: "pkg_young_intake",
+        confirmationPhrase: SPREADSHEET_DELIVERY_CONFIRM_PHRASE,
+        idempotencyKey: "rel-young-intake",
+      },
+      db as never
+    );
+
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.equal(result.code, BUYER_EXPORT_AGED_SALE_INTAKE_REQUIRED);
+    assert.deepEqual(result.details, {
+      rowCount: 1,
+      ineligibleCount: 1,
+      missingTimestampCount: 0,
+    });
   });
 
   it("does not require an Age column for a non-life-insurance package", () => {

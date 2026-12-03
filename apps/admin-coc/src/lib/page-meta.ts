@@ -196,6 +196,13 @@ const routes: { prefix: string; meta: PageMeta }[] = [
     },
   },
   {
+    prefix: "/marketing/landing",
+    meta: {
+      title: "Landing content",
+      description: "Edit Aged Vet Leads headlines, body copy, CTAs, FAQs, and testimonials.",
+    },
+  },
+  {
     prefix: "/flags",
     meta: {
       title: "Feature Flags",

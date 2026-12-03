@@ -32,6 +32,7 @@ test("dashboard routes no longer fall through to Command Center", () => {
     "/direct-delivery-demo": "Direct Delivery Demo",
     "/ghl-connections": "GHL Connections",
     "/delivery-readiness": "Delivery Readiness",
+    "/marketing/landing": "Landing content",
     "/action-center": "Action Center",
     "/agent-workspace": "Agent Workspace",
     "/orders": "Orders",

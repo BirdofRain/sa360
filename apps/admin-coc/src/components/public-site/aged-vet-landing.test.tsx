@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
+import { cloneAgedVetLandingContent } from "@sa360/shared";
+
 import { AgedVetLanding } from "./aged-vet-landing.tsx";
 
 test("public landing is Veteran-agent messaging with sign-in and get-started routing", () => {
@@ -73,5 +75,25 @@ test("need-an-account copy routes to public registration without claiming checko
   assert.equal(createHref.includes("crmPackage"), false);
   assert.ok(screen.getAllByText(/payment confirmation and approval/i).length >= 1);
   assert.equal(screen.queryByText(/does not create a login/i), null);
+  cleanup();
+});
+
+test("structured copy overrides headlines, hides a section, and escapes markup", () => {
+  const content = cloneAgedVetLandingContent();
+  content.heroHeadline = "A headline Matt can change";
+  content.heroPrimaryCtaLabel = "Request leads";
+  content.sections.howItWorks = false;
+  content.sections.faq = true;
+  content.faqItems = [{ id: "faq-1", question: "Who qualifies?", answer: "Licensed insurance agents." }];
+  content.heroSubheading = "<script>alert(1)</script>";
+  const view = render(<AgedVetLanding content={content} />);
+  assert.ok(screen.getByRole("heading", { name: "A headline Matt can change" }));
+  assert.ok(screen.getByRole("link", { name: "Request leads" }));
+  assert.equal(screen.queryByRole("heading", { name: "From public page to released delivery" }), null);
+  assert.ok(screen.getByRole("heading", { name: "Who qualifies?" }));
+  assert.equal(view.container.querySelector("script"), null);
+  assert.ok(screen.getByText("<script>alert(1)</script>"));
+  const request = screen.getByRole("link", { name: "Request leads" });
+  assert.match(request.getAttribute("href") ?? "", /^\/get-started\/register/);
   cleanup();
 });

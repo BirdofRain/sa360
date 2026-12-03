@@ -23,6 +23,8 @@ import {
   readTrustedCampaignLeadType,
   resolveCampaignLeadType,
 } from "./campaign-lead-type.js";
+import { resolveLeadCaptureNiche } from "./leadcapture-niche-resolver.js";
+import { applyConfirmedSourceLeadTypeNiche } from "./source-association-niche.js";
 import { persistLeadProofFromPayload } from "../lead-proof/lead-proof-ingest.service.js";
 import { deliverConfirmedAssociationIfActivated } from "../association-ongoing-delivery.js";
 import {
@@ -181,6 +183,17 @@ export async function persistRoutingAndDuplicate(
     enrichmentMetadata.sourceAttributes,
     enrichmentMetadata.unmappedSourceFields
   );
+
+  const leadTypeDecision = routing.campaignLeadType;
+  const nicheResolution = resolveLeadCaptureNiche(rawPayload);
+  applyConfirmedSourceLeadTypeNiche({
+    normalized: normalizedWithEnrichment as unknown as Record<string, unknown>,
+    leadTypeKey: leadTypeDecision?.leadTypeKey,
+    payloadResolutionSource: nicheResolution.resolutionSource,
+    allowStamp:
+      routing.routingAuthority === "confirmed_source_association" &&
+      (leadTypeDecision?.status === "resolved" || leadTypeDecision?.status === "agreement"),
+  });
 
   let scheduledWebhookAttemptId: string | null = null;
   await prisma.$transaction(async (tx) => {

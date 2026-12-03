@@ -218,8 +218,16 @@ export function normalizeBuyerNicheKey(nicheKey: string): string {
   return nicheKey.trim().toLowerCase();
 }
 
+const MORTGAGE_COLUMN_NICHE_KEYS = new Set([
+  "mortgage",
+  "mtg",
+  "mortgage_protection",
+  "vet_mortgage",
+]);
+
 export function nicheSpecificColumnsFor(nicheKey: string): readonly string[] {
   const key = normalizeBuyerNicheKey(nicheKey);
+  if (MORTGAGE_COLUMN_NICHE_KEYS.has(key)) return NICHE_SPECIFIC_BUYER_COLUMNS.mortgage;
   if (key in NICHE_SPECIFIC_BUYER_COLUMNS) {
     return NICHE_SPECIFIC_BUYER_COLUMNS[key as BuyerCsvNicheKey];
   }
@@ -232,6 +240,7 @@ export function buyerCsvColumnsForNiche(nicheKey: string): string[] {
 
 export function nicheSpecificV3ColumnsFor(nicheKey: string): readonly string[] {
   const key = normalizeBuyerNicheKey(nicheKey);
+  if (MORTGAGE_COLUMN_NICHE_KEYS.has(key)) return NICHE_SPECIFIC_BUYER_V3_COLUMNS.mortgage;
   if (key in NICHE_SPECIFIC_BUYER_V3_COLUMNS) {
     return NICHE_SPECIFIC_BUYER_V3_COLUMNS[key as BuyerCsvV3NicheKey];
   }

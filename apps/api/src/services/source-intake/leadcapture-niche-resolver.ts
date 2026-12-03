@@ -21,10 +21,13 @@ import {
 
 export const LEADCAPTURE_RECOGNIZED_NICHE_KEYS = [
   "VET",
+  "VET_MORTGAGE",
   "NURSE",
   "MORTGAGE",
   "TRUCKER",
   "HEALTH",
+  "FEX",
+  "IUL",
 ] as const;
 
 export type LeadCaptureRecognizedNicheKey =
@@ -40,10 +43,13 @@ const RECOGNIZED_TO_INVENTORY_NICHE: Record<
   LeadCaptureInventoryNicheKey
 > = {
   VET: "vet_fex",
+  VET_MORTGAGE: "vet_mortgage",
   NURSE: "nurse_life",
   HEALTH: "health_insurance",
   TRUCKER: "trucker_life",
   MORTGAGE: "mortgage_protection",
+  FEX: "final_expense",
+  IUL: "iul",
 };
 
 const INVENTORY_NICHE_ALIASES: Record<string, LeadCaptureInventoryNicheKey> = {
@@ -52,7 +58,9 @@ const INVENTORY_NICHE_ALIASES: Record<string, LeadCaptureInventoryNicheKey> = {
   health_insurance: "health_insurance",
   trucker_life: "trucker_life",
   mortgage_protection: "mortgage_protection",
+  vet_mortgage: "vet_mortgage",
   final_expense: "final_expense",
+  iul: "iul",
 };
 
 const INVENTORY_TO_RECOGNIZED: Partial<
@@ -63,6 +71,20 @@ const INVENTORY_TO_RECOGNIZED: Partial<
   health_insurance: "HEALTH",
   trucker_life: "TRUCKER",
   mortgage_protection: "MORTGAGE",
+  vet_mortgage: "VET_MORTGAGE",
+  final_expense: "FEX",
+  iul: "IUL",
+};
+
+/** Exact phrases only. Underscores are folded before this lookup. */
+const SPACED_NICHE_ALIASES: Record<string, LeadCaptureRecognizedNicheKey> = {
+  "VETERAN MORTGAGE": "VET_MORTGAGE",
+  "VETERAN MORTGAGE PROTECTION": "VET_MORTGAGE",
+  "VET MORTGAGE": "VET_MORTGAGE",
+  "VET MORTGAGE PROTECTION": "VET_MORTGAGE",
+  "FINAL EXPENSE": "FEX",
+  "STANDARD FINAL EXPENSE": "FEX",
+  MTG: "MORTGAGE",
 };
 
 export type LeadCaptureNicheResolutionSource =
@@ -97,11 +119,14 @@ function trimOrUndefined(value: unknown): string | undefined {
 function canonicalizeRecognizedNiche(
   raw: string
 ): LeadCaptureRecognizedNicheKey | undefined {
-  const key = raw.trim().toUpperCase();
-  if (RECOGNIZED.has(key)) return key as LeadCaptureRecognizedNicheKey;
-  return undefined;
+  const compact = raw.trim().toUpperCase().replace(/[\s-]+/g, "_").replace(/_+/g, "_");
+  if (RECOGNIZED.has(compact)) return compact as LeadCaptureRecognizedNicheKey;
+  const spaced = compact.replace(/_/g, " ");
+  return SPACED_NICHE_ALIASES[spaced] ?? SPACED_NICHE_ALIASES[compact];
 }
 
+const TRUSTED_ROUTE_PREFIX = /^LCIO_(?:LEGACY|NG|NEXTGEN)_/;
+const TRUSTED_ROUTE_VET_MORTGAGE = /^LCIO_(?:LEGACY|NG|NEXTGEN)_VET_MORTGAGE(?:_|$)/;
 const TRUSTED_ROUTE_NICHE_PATTERN = /^LCIO_(?:LEGACY|NG|NEXTGEN)_([A-Z0-9]+)(?:_|$)/;
 
 /**
@@ -114,7 +139,10 @@ export function parseTrustedLeadCaptureRouteNiche(
 ): LeadCaptureRecognizedNicheKey | undefined {
   const raw = trimOrUndefined(routeKey);
   if (!raw) return undefined;
-  const match = raw.toUpperCase().match(TRUSTED_ROUTE_NICHE_PATTERN);
+  const upper = raw.toUpperCase();
+  if (!TRUSTED_ROUTE_PREFIX.test(upper)) return undefined;
+  if (TRUSTED_ROUTE_VET_MORTGAGE.test(upper)) return "VET_MORTGAGE";
+  const match = upper.match(TRUSTED_ROUTE_NICHE_PATTERN);
   if (!match) return undefined;
   return canonicalizeRecognizedNiche(match[1]);
 }

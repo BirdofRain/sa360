@@ -179,6 +179,39 @@ test("trusted inventory niche aliases are accepted", () => {
   assert.equal(resolved.inventoryNicheKey, "nurse_life");
 });
 
+test("Veteran Mortgage and standard Final Expense stay distinct from Veteran and Mortgage", () => {
+  const veteranMortgage = resolveLeadCaptureNiche({ niche_key: "VET_MORTGAGE" });
+  assert.equal(veteranMortgage.nicheKey, "VET_MORTGAGE");
+  assert.equal(veteranMortgage.inventoryNicheKey, "vet_mortgage");
+  assert.notEqual(veteranMortgage.nicheKey, "VET");
+  assert.notEqual(veteranMortgage.nicheKey, "MORTGAGE");
+  assert.notEqual(veteranMortgage.nicheLabel, "Veteran");
+  assert.notEqual(veteranMortgage.productType, "Final Expense");
+
+  const phrase = resolveLeadCaptureNiche({ niche: "Veteran Mortgage Protection" });
+  assert.equal(phrase.nicheKey, "VET_MORTGAGE");
+
+  const mortgage = resolveLeadCaptureNiche({ niche_key: "MTG" });
+  assert.equal(mortgage.nicheKey, "MORTGAGE");
+  assert.equal(mortgage.inventoryNicheKey, "mortgage_protection");
+
+  const finalExpense = resolveLeadCaptureNiche({ niche_key: "final_expense" });
+  assert.equal(finalExpense.nicheKey, "FEX");
+  assert.equal(finalExpense.inventoryNicheKey, "final_expense");
+  assert.notEqual(finalExpense.nicheKey, "VET");
+  assert.notEqual(finalExpense.productType, "Final Expense");
+
+  const namedFinalExpense = resolveLeadCaptureNiche({ funnel_name: "Final Expense" });
+  assert.equal(namedFinalExpense.nicheKey, "FEX");
+  assert.equal(namedFinalExpense.inventoryNicheKey, "final_expense");
+
+  const veteranFinalExpense = resolveLeadCaptureNiche({
+    funnel_name: "Life Insurance For Veterans - Final Expense",
+  });
+  assert.equal(veteranFinalExpense.nicheKey, "VET");
+  assert.equal(veteranFinalExpense.inventoryNicheKey, "vet_fex");
+});
+
 test("parseTrustedLeadCaptureRouteNiche reads only the structured niche token", () => {
   assert.equal(
     parseTrustedLeadCaptureRouteNiche("LCIO_LEGACY_VET_LIFE_JAMES_TORREY_VET_FEX"),
@@ -187,6 +220,8 @@ test("parseTrustedLeadCaptureRouteNiche reads only the structured niche token", 
   assert.equal(parseTrustedLeadCaptureRouteNiche("LCIO_NEXTGEN_VET_LIFE_MADISON_PIMENTEL_V2_VET_FEX"), "VET");
   assert.equal(parseTrustedLeadCaptureRouteNiche("LCIO_NG_NURSE_ANDRU_DURANSO"), "NURSE");
   assert.equal(parseTrustedLeadCaptureRouteNiche("LCIO_NG_MORTGAGE_TEST"), "MORTGAGE");
+  assert.equal(parseTrustedLeadCaptureRouteNiche("LCIO_NG_VET_MORTGAGE_MICHAEL"), "VET_MORTGAGE");
+  assert.equal(parseTrustedLeadCaptureRouteNiche("LCIO_NG_FEX_STANDARD"), "FEX");
   assert.equal(parseTrustedLeadCaptureRouteNiche("LCIO_NG_TRUCKER_TEST"), "TRUCKER");
   assert.equal(parseTrustedLeadCaptureRouteNiche("LCIO_NG_HEALTH_TEST"), "HEALTH");
   assert.equal(parseTrustedLeadCaptureRouteNiche("LCIO_NG_WIDGET_EXAMPLE"), undefined);

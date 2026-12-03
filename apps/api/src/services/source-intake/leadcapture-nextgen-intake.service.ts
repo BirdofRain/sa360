@@ -25,6 +25,7 @@ import type { CampaignInventoryTrackingResult } from "../lead-inventory/campaign
 import { persistRoutingAndDuplicate } from "./source-intake-routing-persist.js";
 import { ensureFulfillmentOutboxForSourceLead } from "../fulfillment-shadow/shadow-processor.service.js";
 import { resolveLeadCaptureNiche } from "./leadcapture-niche-resolver.js";
+import { applyConfirmedSourceLeadTypeNiche } from "./source-association-niche.js";
 import {
   resolveNextGenSourceIdentity,
   type NextGenSourceIdentity,
@@ -483,6 +484,15 @@ export async function processLeadCaptureNextGenLeadCreated(
       effectiveIdentity,
       effectiveNiche.inventoryNicheKey
     );
+    const confirmedSource = effectiveFunnelObservation?.sourceFunnel;
+    const sourceNiche = applyConfirmedSourceLeadTypeNiche({
+      normalized: normalized as unknown as Record<string, unknown>,
+      leadTypeKey: confirmedSource?.leadTypeKey,
+      payloadResolutionSource: effectiveNiche.resolutionSource,
+      allowStamp:
+        confirmedSource?.associationStatus === "confirmed" &&
+        Boolean(confirmedSource.originClientAccountId),
+    });
     const lifecycleParsedInventory = lifecycleEventSchema.safeParse(normalized);
     const inventoryStatus = lifecycleParsedInventory.success ? "normalized" : "needs_review";
     await updateEvent(event.id, {
@@ -505,6 +515,7 @@ export async function processLeadCaptureNextGenLeadCreated(
         extra: {
           replayPromotion,
           inventoryTrackingAttempted: true,
+          sourceAssociationNiche: sourceNiche,
           ...sourceFunnelEnrichment(effectiveFunnelObservation),
         },
       }) as object,

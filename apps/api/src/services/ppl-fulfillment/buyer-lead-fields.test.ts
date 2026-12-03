@@ -74,6 +74,17 @@ describe("buyer lead field alias registry", () => {
       "homeowner",
       "house_type",
     ]);
+    assert.deepEqual(buyerCsvColumnsForNiche("mortgage_protection").slice(-2), [
+      "homeowner",
+      "house_type",
+    ]);
+    assert.deepEqual(buyerCsvColumnsForNiche("vet_mortgage").slice(-2), [
+      "homeowner",
+      "house_type",
+    ]);
+    assert.equal(buyerCsvColumnsForNiche("vet_mortgage").includes("branch_of_service"), false);
+    assert.equal(buyerCsvColumnsForNiche("final_expense").includes("branch_of_service"), false);
+    assert.equal(buyerCsvColumnsForNiche("fex").includes("disability_rating"), false);
     assert.deepEqual(buyerCsvColumnsForNiche("unknown_niche"), [
       "first_name",
       "last_name",

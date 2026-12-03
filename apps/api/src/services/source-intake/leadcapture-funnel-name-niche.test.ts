@@ -28,9 +28,17 @@ test("parses current LeadCapture naming patterns", () => {
     inventoryNicheKey: "mortgage_protection",
     recognizedNicheKey: "MORTGAGE",
   });
+  assert.deepEqual(parseLeadCaptureFunnelNameNiche("Veteran Mortgage Protection"), {
+    inventoryNicheKey: "vet_mortgage",
+    recognizedNicheKey: "VET_MORTGAGE",
+  });
   assert.deepEqual(parseLeadCaptureFunnelNameNiche("Final Expense"), {
     inventoryNicheKey: "final_expense",
-    recognizedNicheKey: undefined,
+    recognizedNicheKey: "FEX",
+  });
+  assert.deepEqual(parseLeadCaptureFunnelNameNiche("Veterans Final Expense"), {
+    inventoryNicheKey: "vet_fex",
+    recognizedNicheKey: "VET",
   });
 });
 

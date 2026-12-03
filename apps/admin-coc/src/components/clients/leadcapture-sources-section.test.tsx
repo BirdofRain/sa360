@@ -589,6 +589,41 @@ test("observed custom-domain same slug warns and does not auto-substitute", asyn
   });
 });
 
+test("Lead Type dropdown lists the expanded niches and shows the assigned niche", () => {
+  renderSection(
+    [
+      confirmed("sf_mp", "learn-mp-michael-panza", "Michael Panza Mortgage"),
+      {
+        ...confirmed("sf_nurse", "learn-michael-panza", "Michael Panza Nurse"),
+        leadTypeKey: "nurse_web_form",
+        leadTypeLabel: "Nurse Web Form",
+      },
+    ],
+    { configureLeadTypeAction: async () => ({ ok: false, error: "unused" }) }
+  );
+  const mortgage = screen.getByLabelText("Lead Type for Michael Panza Mortgage") as HTMLSelectElement;
+  const labels = [...mortgage.options].map((option) => option.text);
+  assert.deepEqual(labels, [
+    "Not set",
+    "Vet Web Form",
+    "Vet Mortgage Web Form",
+    "Mortgage Web Form",
+    "Final Expense Web Form",
+    "Nurse Web Form",
+    "Trucker Web Form",
+    "Health Web Form",
+    "IUL Web Form",
+  ]);
+  assert.equal(
+    screen.getAllByText(
+      "Lead Type determines how incoming leads from this source are classified. It does not enable lead delivery."
+    ).length,
+    1
+  );
+  assert.ok(screen.getByText("Assigned niche: Nurse"));
+  assert.equal(screen.getAllByText("Confirmed").length, 2);
+});
+
 test("confirmed source Lead Type save does not change client ownership", async () => {
   const calls: Array<{ id: string; key: string | null }> = [];
   const { confirmCalls, reassignCalls, clearCalls } = renderSection(

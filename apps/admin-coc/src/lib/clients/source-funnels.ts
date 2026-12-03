@@ -99,9 +99,15 @@ const NICHE_LABELS: Record<string, string> = {
   HEALTH: "Health",
   trucker_life: "Trucker",
   TRUCKER: "Trucker",
-  mortgage_protection: "Mortgage",
-  MORTGAGE: "Mortgage",
-  final_expense: "Final expense",
+  mortgage_protection: "Mortgage Protection",
+  MORTGAGE: "Mortgage Protection",
+  MTG: "Mortgage Protection",
+  vet_mortgage: "Veteran Mortgage",
+  VET_MORTGAGE: "Veteran Mortgage",
+  final_expense: "Final Expense",
+  FEX: "Final Expense",
+  iul: "IUL",
+  IUL: "IUL",
 };
 
 export function sourceFunnelDisplayName(item: Pick<SourceFunnelAdminItem, "observedFunnelName">): string {

@@ -1,6 +1,11 @@
 "use client";
 
-import { CAMPAIGN_LEAD_TYPE_KEYS, CAMPAIGN_LEAD_TYPE_LABELS } from "@sa360/shared";
+import {
+  CAMPAIGN_LEAD_TYPE_KEYS,
+  CAMPAIGN_LEAD_TYPE_LABELS,
+  campaignLeadTypeNiche,
+  isCampaignLeadTypeKey,
+} from "@sa360/shared";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
@@ -356,6 +361,12 @@ export function LeadCaptureSourcesSection({
         <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
           Associated sources ({confirmed.length})
         </h4>
+        {configureLeadTypeAction ? (
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Lead Type determines how incoming leads from this source are classified. It does not
+            enable lead delivery.
+          </p>
+        ) : null}
         {confirmed.length === 0 ? (
           loadError ? (
             <p className="mt-2 text-sm text-amber-900" role="status">
@@ -470,6 +481,11 @@ function SourceFunnelRow({
                       </option>
                     ))}
                   </select>
+                  {item.leadTypeKey && isCampaignLeadTypeKey(item.leadTypeKey) ? (
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      Assigned niche: {campaignLeadTypeNiche(item.leadTypeKey).nicheLabel}
+                    </p>
+                  ) : null}
                 </dd>
               </>
             ) : null}

@@ -7,6 +7,7 @@ export type ClientProfileCatalogOption = { value: string; label: string };
  */
 export const CLIENT_PROFILE_NICHE_OPTIONS: readonly ClientProfileCatalogOption[] = [
   { value: "VET", label: "VETERAN" },
+  { value: "VET_MORTGAGE", label: "VETERAN MORTGAGE" },
   { value: "NURSE", label: "NURSE" },
   { value: "MTG", label: "MORTGAGE" },
   { value: "TRUCKER", label: "TRUCKER" },

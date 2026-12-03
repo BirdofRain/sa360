@@ -9,6 +9,7 @@ import {
   type PortalLeadView,
 } from "@/lib/client-portal/map-client-leads";
 import { portalLeadDetailPath } from "@/lib/client-portal/portal-lead-detail";
+import { portalSurfacePath } from "@/lib/client-portal/portal-surface";
 import {
   portalCustomerCampaign,
   portalCustomerLastEvent,
@@ -26,11 +27,13 @@ import { PortalStatusPill } from "./portal-status-pill";
 function LeadCard({
   lead,
   listStatus,
+  basePath,
 }: {
   lead: PortalLeadView;
   listStatus: PortalLeadListStatus;
+  basePath?: string;
 }) {
-  const href = portalLeadDetailPath(lead.id, listStatus);
+  const href = portalSurfacePath(basePath, portalLeadDetailPath(lead.id, listStatus));
   const campaign = portalCustomerCampaign(lead.campaign);
   const sourceLabel = portalCustomerSourceLabel(lead.sourceLabel);
   const appointment = formatPortalDisplayValue(lead.appointmentStatus);
@@ -85,9 +88,11 @@ function LeadCard({
 export function PortalLeadsList({
   leads,
   statusFilter = "all",
+  basePath,
 }: {
   leads: PortalLeadView[];
   statusFilter?: PortalLeadListStatus;
+  basePath?: string;
 }) {
   if (leads.length === 0) {
     const empty = portalLeadListEmptyCopy(statusFilter);
@@ -102,7 +107,7 @@ export function PortalLeadsList({
     <div className="space-y-3">
       <div className="space-y-3 md:hidden">
         {leads.map((lead) => (
-          <LeadCard key={lead.id} lead={lead} listStatus={statusFilter} />
+          <LeadCard key={lead.id} lead={lead} listStatus={statusFilter} basePath={basePath} />
         ))}
       </div>
 
@@ -162,7 +167,7 @@ export function PortalLeadsList({
                   </td>
                   <td className="px-4 py-3 align-top">
                     <Link
-                      href={portalLeadDetailPath(lead.id, statusFilter)}
+                      href={portalSurfacePath(basePath, portalLeadDetailPath(lead.id, statusFilter))}
                       className="inline-flex min-h-10 items-center text-sm font-medium text-slate-800 underline-offset-2 hover:underline"
                     >
                       View lead

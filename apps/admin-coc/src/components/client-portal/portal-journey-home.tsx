@@ -8,6 +8,7 @@ import {
   type PortalJourneyHero,
   type PortalJourneyHomeModel,
 } from "@/lib/client-portal/portal-journey";
+import { portalSurfaceAllowsAction, portalSurfacePath } from "@/lib/client-portal/portal-surface";
 import { cn } from "@/lib/utils";
 
 import { PortalOrderIdentity } from "./portal-order-identity";
@@ -40,15 +41,26 @@ function recentStatusTone(
 function JourneyCta({
   href,
   label,
+  basePath,
+  readOnly = false,
 }: {
   href: string;
   label: string;
+  basePath?: string;
+  readOnly?: boolean;
 }) {
   const className = cn(
     "inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-slate-900 px-4 text-sm font-medium text-white",
     "hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400",
     "md:w-auto"
   );
+  if (!portalSurfaceAllowsAction(href, readOnly)) {
+    return (
+      <button type="button" className={cn(className, "cursor-not-allowed opacity-60")} disabled>
+        {label}
+      </button>
+    );
+  }
   if (href.startsWith("/api/")) {
     return (
       <a href={href} className={className}>
@@ -57,7 +69,7 @@ function JourneyCta({
     );
   }
   return (
-    <Link href={href} className={className}>
+    <Link href={portalSurfacePath(basePath, href)} className={className}>
       {label}
     </Link>
   );
@@ -66,9 +78,13 @@ function JourneyCta({
 export function PortalJourneyHeroCard({
   hero,
   displayName,
+  basePath,
+  readOnly = false,
 }: {
   hero: PortalJourneyHero;
   displayName?: string | null;
+  basePath?: string;
+  readOnly?: boolean;
 }) {
   return (
     <section
@@ -100,7 +116,9 @@ export function PortalJourneyHeroCard({
             <p className="max-w-xl text-sm text-slate-500">{hero.detail}</p>
           ) : null}
         </div>
-        {hero.cta ? <JourneyCta href={hero.cta.href} label={hero.cta.label} /> : null}
+        {hero.cta ? (
+          <JourneyCta href={hero.cta.href} label={hero.cta.label} basePath={basePath} readOnly={readOnly} />
+        ) : null}
       </div>
     </section>
   );
@@ -110,17 +128,19 @@ function RecentOrderRow({
   order,
   displayName,
   isPrimary,
+  basePath,
 }: {
   order: PortalOrderView;
   displayName?: string | null;
   isPrimary: boolean;
+  basePath?: string;
 }) {
   const label = portalJourneyRecentStatusLabel(order);
   const date = formatPortalDate(order.createdAt);
   return (
     <li>
       <Link
-        href={`/portal/orders/${encodeURIComponent(order.id)}`}
+        href={portalSurfacePath(basePath, `/portal/orders/${encodeURIComponent(order.id)}`)}
         className={cn(
           "flex min-h-14 flex-col gap-2 rounded-lg px-3 py-3 sm:flex-row sm:items-center sm:justify-between",
           "hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300",
@@ -144,18 +164,20 @@ export function PortalJourneyRecentOrders({
   ordersAvailable,
   primaryOrderId,
   displayName,
+  basePath,
 }: {
   orders: PortalOrderView[];
   ordersAvailable: boolean;
   primaryOrderId: string | null;
   displayName?: string | null;
+  basePath?: string;
 }) {
   return (
     <SectionPanel
       title="Recent orders"
       action={
         <Link
-          href="/portal/orders"
+          href={portalSurfacePath(basePath, "/portal/orders")}
           className="inline-flex min-h-10 items-center text-sm font-medium text-slate-700 underline-offset-2 hover:underline"
         >
           View all orders
@@ -178,6 +200,7 @@ export function PortalJourneyRecentOrders({
               order={order}
               displayName={displayName}
               isPrimary={order.id === primaryOrderId}
+              basePath={basePath}
             />
           ))}
         </ul>
@@ -189,18 +212,23 @@ export function PortalJourneyRecentOrders({
 export function PortalJourneyHome({
   model,
   displayName,
+  basePath,
+  readOnly = false,
 }: {
   model: PortalJourneyHomeModel;
   displayName?: string | null;
+  basePath?: string;
+  readOnly?: boolean;
 }) {
   return (
     <div className="space-y-6">
-      <PortalJourneyHeroCard hero={model.hero} displayName={displayName} />
+      <PortalJourneyHeroCard hero={model.hero} displayName={displayName} basePath={basePath} readOnly={readOnly} />
       <PortalJourneyRecentOrders
         orders={model.recentOrders}
         ordersAvailable={model.ordersAvailable}
         primaryOrderId={model.primaryOrderId}
         displayName={displayName}
+        basePath={basePath}
       />
     </div>
   );

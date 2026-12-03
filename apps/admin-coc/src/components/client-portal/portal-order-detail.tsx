@@ -15,6 +15,7 @@ import {
   portalPaymentConfirmationLabel,
   portalPaymentConfirmationTone,
 } from "@/lib/client-portal/portal-order-request";
+import { portalSurfacePath } from "@/lib/client-portal/portal-surface";
 
 import type { PortalOrderDelivery } from "@/lib/client-portal/portal-order-deliveries";
 
@@ -73,6 +74,8 @@ export function PortalOrderDetail({
   deliveriesError = null,
   orderSheetsEvidence = null,
   orderSheetsError = null,
+  basePath,
+  readOnly = false,
 }: {
   order: PortalOrderDetailView;
   displayName?: string | null;
@@ -83,6 +86,8 @@ export function PortalOrderDetail({
   deliveriesError?: string | null;
   orderSheetsEvidence?: readonly PortalOrderSheetsEvidence[] | null;
   orderSheetsError?: string | null;
+  basePath?: string;
+  readOnly?: boolean;
 }) {
   const orderedAt = formatPortalDate(order.submittedAt ?? order.createdAt);
   const volumeLabel = Number.isFinite(order.volume) ? order.volume.toLocaleString() : null;
@@ -93,7 +98,7 @@ export function PortalOrderDetail({
     <div className="space-y-6">
       <div>
         <Link
-          href="/portal/orders"
+          href={portalSurfacePath(basePath, "/portal/orders")}
           className="inline-flex min-h-10 items-center text-sm font-medium text-slate-600 underline-offset-2 hover:text-slate-900 hover:underline"
         >
           Back to Orders
@@ -164,6 +169,7 @@ export function PortalOrderDetail({
         order={order}
         deliveries={deliveries}
         deliveriesError={deliveriesError}
+        allowDownload={!readOnly}
       />
 
       <PortalCompanySheetsCard
@@ -177,6 +183,7 @@ export function PortalOrderDetail({
         leads={linkedLeads}
         error={linkedLeadsError}
         hasMore={linkedLeadsHasMore}
+        basePath={basePath}
       />
 
       <SectionPanel title="What happens next">

@@ -3,17 +3,24 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import { isPortalNavItemActive, PORTAL_NAV_ITEMS } from "@/lib/client-portal/portal-nav";
+import { isPortalNavItemActive, PORTAL_NAV_ITEMS, type PortalNavItem } from "@/lib/client-portal/portal-nav";
+import { portalSurfacePath } from "@/lib/client-portal/portal-surface";
 import { cn } from "@/lib/utils";
 
-export function PortalNavLinks({ pathname }: { pathname: string }) {
+export function PortalNavLinks({
+  pathname,
+  items = PORTAL_NAV_ITEMS,
+}: {
+  pathname: string;
+  items?: readonly PortalNavItem[];
+}) {
   return (
     <nav
       className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:overflow-visible sm:px-0"
       aria-label="Portal"
     >
       <ul className="flex min-w-max gap-1">
-        {PORTAL_NAV_ITEMS.map((item) => {
+        {items.map((item) => {
           const active = isPortalNavItemActive(pathname, item);
           return (
             <li key={item.href}>
@@ -37,7 +44,11 @@ export function PortalNavLinks({ pathname }: { pathname: string }) {
   );
 }
 
-export function PortalNav() {
+export function PortalNav({ basePath }: { basePath?: string }) {
   const pathname = usePathname();
-  return <PortalNavLinks pathname={pathname} />;
+  const items = PORTAL_NAV_ITEMS.map((item) => ({
+    ...item,
+    href: portalSurfacePath(basePath, item.href),
+  }));
+  return <PortalNavLinks pathname={pathname} items={items} />;
 }

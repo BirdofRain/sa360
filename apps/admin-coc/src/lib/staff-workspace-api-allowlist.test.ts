@@ -136,6 +136,33 @@ test("delivery, correction, diagnostics, and path tricks stay closed", () => {
   );
 });
 
+test("staff portal preview is a workspace GET and has no download or write", () => {
+  const base = `/admin/v1/team-workspace/clients/${CLIENT}/portal-preview`;
+  const lead = "lead_abc";
+  const order = "ord_abc";
+  for (const path of [
+    base,
+    `${base}/account`,
+    `${base}/lead-delivery`,
+    `${base}/lead-delivery/${lead}`,
+    `${base}/lead-orders`,
+    `${base}/lead-orders/${order}`,
+    `${base}/lead-orders/${order}/exports`,
+  ]) {
+    assert.equal(staffWorkspaceAdminApiAllowed(WORKSPACE, "GET", path), true, path);
+    assert.equal(staffWorkspaceAdminApiAllowed([], "GET", path), false, path);
+    assert.equal(staffWorkspaceAdminApiAllowed(WORKSPACE, "POST", path), false, path);
+  }
+  assert.equal(
+    staffWorkspaceAdminApiAllowed(WORKSPACE, "GET", `${base}/lead-orders/${order}/exports/pkg/download`),
+    false
+  );
+  assert.equal(
+    staffWorkspaceAdminApiAllowed(WORKSPACE, "GET", `${base}/lead-delivery?status=delivered&cursor=abc`),
+    true
+  );
+});
+
 test("team workspace loads and delegated actions keep their flags and do not attach the admin key themselves", () => {
   const load = readFileSync(new URL("./team-workspace/load.ts", import.meta.url), "utf8");
   assert.match(load, /requireStaffWorkspacePermission\("team_workspace"\)/);

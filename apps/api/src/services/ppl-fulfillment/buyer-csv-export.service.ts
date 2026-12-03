@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import type { LeadAllocationStatus, Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type LeadAllocationStatus, type PrismaClient } from "@prisma/client";
 
 import { agedPplFulfillmentBlocker, canonicalizeCommerceNicheKey } from "@sa360/shared";
 
@@ -121,6 +121,14 @@ const EXPORTABLE_ALLOCATION_STATUSES: LeadAllocationStatus[] = [
   "committed",
 ];
 
+/**
+ * Budget for the package insert only. The fat allocation read and CSV build
+ * run before this interactive transaction. 5s is Prisma's default; LO-1075
+ * expired it at 5017ms and 5284ms while CSV CPU still sat inside the callback.
+ * The locked identity check plus one insert stays inside this budget.
+ */
+const BUYER_CSV_COMMIT_TRANSACTION_TIMEOUT_MS = 5_000;
+
 export type BuyerCsvRow = Record<string, string>;
 
 export type BuyerCsvExportPackageMetadata = {
@@ -187,6 +195,7 @@ export type BuyerCsvExportCommitResult =
         | "reviewed_price_required"
         | "union_price_invalid"
         | "union_delivered_age_mismatch"
+        | "export_snapshot_changed"
         | typeof BUYER_EXPORT_AGED_SALE_INTAKE_REQUIRED
         | typeof BUYER_EXPORT_AGE_REQUIRED
         | typeof BUYER_EXPORT_QUALITY_REQUIRED;
@@ -434,8 +443,10 @@ type ExportableAllocation = {
   status: LeadAllocationStatus;
   sourceLeadEventId: string;
   leadInventoryItemId: string | null;
+  updatedAt?: Date;
   sourceLeadEvent: {
     receivedAt: Date;
+    updatedAt?: Date;
     normalizedPayloadJson: Prisma.JsonValue;
     rawPayloadJson: Prisma.JsonValue;
     enrichmentMetadataJson: Prisma.JsonValue;
@@ -446,6 +457,7 @@ type ExportableAllocation = {
     nicheKey: string;
     status: string;
     normalizedState: string;
+    updatedAt?: Date;
     metadataJson: Prisma.JsonValue;
   } | null;
 };
@@ -495,9 +507,11 @@ async function loadExportableAllocations(
       status: true,
       sourceLeadEventId: true,
       leadInventoryItemId: true,
+      updatedAt: true,
       sourceLeadEvent: {
         select: {
           receivedAt: true,
+          updatedAt: true,
           normalizedPayloadJson: true,
           rawPayloadJson: true,
           enrichmentMetadataJson: true,
@@ -510,6 +524,7 @@ async function loadExportableAllocations(
           nicheKey: true,
           status: true,
           normalizedState: true,
+          updatedAt: true,
           metadataJson: true,
         },
       },
@@ -517,6 +532,110 @@ async function loadExportableAllocations(
   });
 
   return { order, allocations: allocations as ExportableAllocation[] };
+}
+
+type ExportSnapshotRow = {
+  id: string;
+  status: string;
+  leadInventoryItemId: string | null;
+  updatedAt?: Date | null;
+  sourceLeadEvent: { receivedAt?: Date | null; updatedAt?: Date | null };
+  leadInventoryItem: {
+    status: string;
+    generatedAt: Date;
+    nicheKey: string;
+    normalizedState: string;
+    updatedAt?: Date | null;
+  } | null;
+};
+
+function isoInstant(value: Date | null | undefined): string {
+  if (!value) return "";
+  const time = value instanceof Date ? value.getTime() : new Date(value).getTime();
+  return Number.isNaN(time) ? "" : new Date(time).toISOString();
+}
+
+/** Scalar identity of the rows whose JSON was turned into CSV bytes. */
+function exportAllocationSnapshot(rows: ExportSnapshotRow[]): string {
+  return sha256Hex(
+    rows
+      .map((row) =>
+        [
+          row.id,
+          row.status,
+          row.leadInventoryItemId ?? "",
+          row.leadInventoryItem?.status ?? "",
+          isoInstant(row.leadInventoryItem?.generatedAt),
+          row.leadInventoryItem?.nicheKey ?? "",
+          row.leadInventoryItem?.normalizedState ?? "",
+          isoInstant(row.updatedAt),
+          isoInstant(row.sourceLeadEvent?.receivedAt),
+          isoInstant(row.sourceLeadEvent?.updatedAt),
+          isoInstant(row.leadInventoryItem?.updatedAt),
+        ].join("\u001f")
+      )
+      .join("\n")
+  );
+}
+
+function exportOrderSnapshot(order: {
+  clientAccountId: string;
+  nicheKey: string;
+  notes?: string | null;
+  requestedQuantity?: number | null;
+  campaignType?: string | null;
+  statesJson?: Prisma.JsonValue;
+}): string {
+  return sha256Hex(
+    JSON.stringify({
+      clientAccountId: order.clientAccountId,
+      nicheKey: order.nicheKey,
+      notes: order.notes ?? null,
+      requestedQuantity: order.requestedQuantity ?? null,
+      campaignType: order.campaignType ?? null,
+      statesJson: order.statesJson ?? null,
+    })
+  );
+}
+
+async function loadExportAllocationIdentity(orderId: string, db: PrismaClient): Promise<ExportSnapshotRow[]> {
+  return db.leadAllocation.findMany({
+    where: {
+      leadOrderId: orderId,
+      status: { in: EXPORTABLE_ALLOCATION_STATUSES },
+      leadInventoryItemId: { not: null },
+    },
+    orderBy: [{ proposedAt: "asc" }, { id: "asc" }],
+    select: {
+      id: true,
+      status: true,
+      leadInventoryItemId: true,
+      updatedAt: true,
+      sourceLeadEvent: { select: { receivedAt: true, updatedAt: true } },
+      leadInventoryItem: {
+        select: {
+          status: true,
+          generatedAt: true,
+          nicheKey: true,
+          normalizedState: true,
+          updatedAt: true,
+        },
+      },
+    },
+  });
+}
+
+async function lockExportableAllocations(tx: Prisma.TransactionClient, orderId: string): Promise<void> {
+  if (typeof tx.$queryRaw !== "function") return;
+  await tx.$queryRaw`
+    SELECT id
+    FROM "LeadAllocation"
+    WHERE "leadOrderId" = ${orderId}
+      AND status::text IN ('reserved', 'delivering', 'committed')
+      AND "leadInventoryItemId" IS NOT NULL
+    ORDER BY id
+    FOR UPDATE
+  `;
 }
 
 function auditAgedSaleIntakeEligibility(
@@ -970,7 +1089,7 @@ async function portalAgeUnionExportGate(
 
 function unionDeliveredChargeGate(
   assessment: PortalAgeUnionReleaseAssessment,
-  allocations: ExportableAllocation[],
+  allocations: Array<{ leadInventoryItem: { generatedAt: Date } | null }>,
   evaluatedAt: Date
 ):
   | { ok: true; charge: Extract<PortalAgeUnionDeliveredCharge, { ok: true }> | null }
@@ -1175,133 +1294,247 @@ export async function commitBuyerCsvExport(
     };
   }
 
-  return db.$transaction(async (tx) => {
-    const { order, allocations: loaded } = await loadExportableAllocations(orderId, tx as unknown as PrismaClient);
-    if (!order) return { ok: false as const, code: "order_not_found" as const };
-    if (agedPplFulfillmentBlocker(order)) {
-      return { ok: false as const, code: "availability_interest_only" as const };
-    }
-    const unionGate = await portalAgeUnionExportGate(order.id, tx as unknown as PrismaClient);
-    if (!unionGate.ok) return { ok: false as const, code: unionGate.code };
-    const reviewGate = await assertOperatorReviewAllowsExport(
-      order.id,
-      loaded.map((row) => row.id),
-      tx as unknown as PrismaClient
-    );
-    if (!reviewGate.ok) return { ok: false as const, code: reviewGate.code };
-    const allowed = new Set(reviewGate.exportableAllocationIds);
-    const allocations = loaded.filter((row) => allowed.has(row.id));
-    if (allocations.length === 0) {
-      return { ok: false as const, code: "no_exportable_allocations" as const };
-    }
+  const prepareStarted = Date.now();
+  const { order, allocations: loaded } = await loadExportableAllocations(orderId, db);
+  if (!order) return { ok: false, code: "order_not_found" };
+  if (agedPplFulfillmentBlocker(order)) {
+    return { ok: false, code: "availability_interest_only" };
+  }
+  const unionGate = await portalAgeUnionExportGate(order.id, db);
+  if (!unionGate.ok) return { ok: false, code: unionGate.code };
+  const reviewGate = await assertOperatorReviewAllowsExport(
+    order.id,
+    loaded.map((row) => row.id),
+    db
+  );
+  if (!reviewGate.ok) return { ok: false, code: reviewGate.code };
+  const allowed = new Set(reviewGate.exportableAllocationIds);
+  const allocations = loaded.filter((row) => allowed.has(row.id));
+  if (allocations.length === 0) {
+    return { ok: false, code: "no_exportable_allocations" };
+  }
 
-    const niche = resolveExportNiche(order.nicheKey, allocations);
-    if (!niche.ok) {
-      return {
-        ok: false as const,
-        code: "mixed_niche_export" as const,
-        details: { niches: niche.niches },
-      };
-    }
+  const niche = resolveExportNiche(order.nicheKey, allocations);
+  if (!niche.ok) {
+    return {
+      ok: false,
+      code: "mixed_niche_export",
+      details: { niches: niche.niches },
+    };
+  }
 
-    const evaluatedAt = new Date();
-    const intakeAudit = auditAgedSaleIntakeEligibility(allocations, evaluatedAt);
-    if (hasAgedSaleIntakeViolation(intakeAudit)) {
+  const evaluatedAt = new Date();
+  const intakeAudit = auditAgedSaleIntakeEligibility(allocations, evaluatedAt);
+  if (hasAgedSaleIntakeViolation(intakeAudit)) {
+    return {
+      ok: false,
+      code: BUYER_EXPORT_AGED_SALE_INTAKE_REQUIRED,
+      details: { ...intakeAudit },
+    };
+  }
+  const built = buildCsvForActiveSchema(allocations, niche.nicheKey, evaluatedAt);
+  if (built.rows.length !== allocations.length) {
+    return {
+      ok: false,
+      code: "row_count_mismatch",
+      details: { expected: allocations.length, actual: built.rows.length },
+    };
+  }
+  // Age is resolved in this commit, before the package insert, so a package
+  // cannot be stored with a blank or wrong Age cell even if preview passed.
+  // The insert transaction then locks the same rows and refuses to persist
+  // when their scalar snapshot no longer matches these bytes.
+  if (hasAgeViolation(built.ageViolations)) {
+    return {
+      ok: false,
+      code: BUYER_EXPORT_AGE_REQUIRED,
+      details: { ...built.ageViolations },
+    };
+  }
+  if (isLifeInsuranceCommerceNiche(niche.nicheKey)) {
+    const quality = auditExportBuyerReady(allocations);
+    if (hasQualityViolation(quality)) {
       return {
-        ok: false as const,
-        code: BUYER_EXPORT_AGED_SALE_INTAKE_REQUIRED,
-        details: { ...intakeAudit },
+        ok: false,
+        code: BUYER_EXPORT_QUALITY_REQUIRED,
+        details: { ...quality },
       };
     }
-    const built = buildCsvForActiveSchema(allocations, niche.nicheKey, evaluatedAt);
-    if (built.rows.length !== allocations.length) {
-      return {
-        ok: false as const,
-        code: "row_count_mismatch" as const,
-        details: { expected: allocations.length, actual: built.rows.length },
-      };
-    }
-    // Age is re-resolved here, inside the commit, so a package can never be
-    // persisted with a blank or wrong Age cell even if preview passed earlier.
-    if (hasAgeViolation(built.ageViolations)) {
-      return {
-        ok: false as const,
-        code: BUYER_EXPORT_AGE_REQUIRED,
-        details: { ...built.ageViolations },
-      };
-    }
-    if (isLifeInsuranceCommerceNiche(niche.nicheKey)) {
-      const quality = auditExportBuyerReady(allocations);
-      if (hasQualityViolation(quality)) {
+  }
+  const deliveredCharge = unionDeliveredChargeGate(unionGate.assessment, allocations, evaluatedAt);
+  if (!deliveredCharge.ok) {
+    return {
+      ok: false,
+      code: deliveredCharge.code,
+      details: deliveredCharge.details,
+    };
+  }
+  const prepareMs = Date.now() - prepareStarted;
+  const allocationSnapshot = exportAllocationSnapshot(allocations);
+  const orderSnapshot = exportOrderSnapshot(order);
+
+  const transactionStarted = Date.now();
+  let recorded: BuyerCsvExportCommitResult;
+  try {
+    recorded = await db.$transaction(
+      async (tx) => {
+        await lockExportableAllocations(tx, order.id);
+        const fresh = await tx.leadOrder.findUnique({
+          where: { id: order.id },
+          select: {
+            id: true,
+            clientAccountId: true,
+            clientDisplayName: true,
+            orderNumber: true,
+            requestedQuantity: true,
+            nicheKey: true,
+            statesJson: true,
+            campaignType: true,
+            notes: true,
+          },
+        });
+        if (!fresh) return { ok: false as const, code: "order_not_found" as const };
+        if (agedPplFulfillmentBlocker(fresh)) {
+          return { ok: false as const, code: "availability_interest_only" as const };
+        }
+        if (exportOrderSnapshot(fresh) !== orderSnapshot) {
+          return { ok: false as const, code: "export_snapshot_changed" as const };
+        }
+        const identity = await loadExportAllocationIdentity(order.id, tx as unknown as PrismaClient);
+        const lockedReview = await assertOperatorReviewAllowsExport(
+          order.id,
+          identity.map((row) => row.id),
+          tx as unknown as PrismaClient
+        );
+        if (!lockedReview.ok) return { ok: false as const, code: lockedReview.code };
+        const lockedAllowed = new Set(lockedReview.exportableAllocationIds);
+        const locked = identity.filter((row) => lockedAllowed.has(row.id));
+        if (exportAllocationSnapshot(locked) !== allocationSnapshot) {
+          return { ok: false as const, code: "export_snapshot_changed" as const };
+        }
+        const lockedUnion = await portalAgeUnionExportGate(order.id, tx as unknown as PrismaClient);
+        if (!lockedUnion.ok) return { ok: false as const, code: lockedUnion.code };
+        const lockedCharge = unionDeliveredChargeGate(lockedUnion.assessment, locked, evaluatedAt);
+        if (!lockedCharge.ok) {
+          return {
+            ok: false as const,
+            code: lockedCharge.code,
+            details: lockedCharge.details,
+          };
+        }
+        const metadata = await buildExportMetadata({
+          orderId: order.id,
+          nicheKey: niche.nicheKey,
+          columns: built.columns,
+          rowCount: built.rows.length,
+          requestedQuantity: fresh.requestedQuantity,
+          fieldSchemaVersion: built.fieldSchemaVersion,
+          db: tx as unknown as PrismaClient,
+          unionAssessment: lockedUnion.assessment,
+          deliveredCharge: lockedCharge.charge,
+        });
+
+        // The only write. BuyerDeliveredIdentity, inventory commit, and the aged
+        // Sheets intent happen exclusively via markSpreadsheetDelivered.
+        const packageRow = await tx.leadDeliveryExportPackage.create({
+          data: {
+            leadOrderId: fresh.id,
+            clientAccountId: fresh.clientAccountId,
+            format: BUYER_CSV_FORMAT,
+            rowCount: built.rows.length,
+            contentSha256: built.contentSha256,
+            idempotencyKey,
+            fieldSchemaVersion: built.fieldSchemaVersion,
+            allocationIdsJson: built.allocationIds,
+            csvContent: built.csv,
+            metadataJson: metadata,
+            createdBy: input.createdBy?.trim() || null,
+          },
+        });
+
         return {
-          ok: false as const,
-          code: BUYER_EXPORT_QUALITY_REQUIRED,
-          details: { ...quality },
+          ok: true as const,
+          exportId: packageRow.id,
+          orderId: fresh.id,
+          clientAccountId: fresh.clientAccountId,
+          orderNumber: fresh.orderNumber,
+          rowCount: built.rows.length,
+          allocationIds: built.allocationIds,
+          fieldSchemaVersion: built.fieldSchemaVersion,
+          contentSha256: built.contentSha256,
+          filename: filenameForExport({
+            clientDisplayName: fresh.clientDisplayName,
+            clientAccountId: fresh.clientAccountId,
+            orderNumber: fresh.orderNumber,
+            nicheKey: metadata.niche,
+            statesJson: fresh.statesJson,
+            commerceAgeBucketKey: metadata.commerceAgeBucketKey,
+            rowCount: built.rows.length,
+          }),
+          idempotentReplay: false,
+          metadata,
+        };
+      },
+      { maxWait: 5_000, timeout: BUYER_CSV_COMMIT_TRANSACTION_TIMEOUT_MS }
+    );
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      const raced = await db.leadDeliveryExportPackage.findUnique({ where: { idempotencyKey } });
+      if (raced) {
+        if (raced.leadOrderId !== orderId) {
+          return {
+            ok: false,
+            code: "idempotency_conflict",
+            details: { reason: "key_bound_to_other_order", existingOrderId: raced.leadOrderId },
+          };
+        }
+        const replayOrder = await db.leadOrder.findUnique({
+          where: { id: raced.leadOrderId },
+          select: {
+            orderNumber: true,
+            clientDisplayName: true,
+            nicheKey: true,
+            statesJson: true,
+          },
+        });
+        const replayMetadata = asRecord(raced.metadataJson) as BuyerCsvExportPackageMetadata | undefined;
+        const orderNumber = replayOrder?.orderNumber ?? "unknown";
+        return {
+          ok: true,
+          exportId: raced.id,
+          orderId: raced.leadOrderId,
+          clientAccountId: raced.clientAccountId,
+          orderNumber,
+          rowCount: raced.rowCount,
+          allocationIds: Array.isArray(raced.allocationIdsJson)
+            ? (raced.allocationIdsJson as string[])
+            : [],
+          fieldSchemaVersion: raced.fieldSchemaVersion,
+          contentSha256: raced.contentSha256,
+          filename: filenameForExport({
+            clientDisplayName: replayOrder?.clientDisplayName,
+            clientAccountId: raced.clientAccountId,
+            orderNumber,
+            nicheKey: replayMetadata?.niche ?? replayOrder?.nicheKey ?? "niche",
+            statesJson: replayOrder?.statesJson,
+            commerceAgeBucketKey: replayMetadata?.commerceAgeBucketKey ?? null,
+            rowCount: raced.rowCount,
+          }),
+          idempotentReplay: true,
+          metadata: replayMetadata,
         };
       }
     }
-    const deliveredCharge = unionDeliveredChargeGate(unionGate.assessment, allocations, evaluatedAt);
-    if (!deliveredCharge.ok) {
-      return {
-        ok: false as const,
-        code: deliveredCharge.code,
-        details: deliveredCharge.details,
-      };
-    }
-
-    const metadata = await buildExportMetadata({
-      orderId: order.id,
-      nicheKey: niche.nicheKey,
-      columns: built.columns,
-      rowCount: built.rows.length,
-      requestedQuantity: order.requestedQuantity,
-      fieldSchemaVersion: built.fieldSchemaVersion,
-      db: tx as unknown as PrismaClient,
-      unionAssessment: unionGate.assessment,
-      deliveredCharge: deliveredCharge.charge,
-    });
-
-    // Export commit creates an immutable internal package. BuyerDeliveredIdentity,
-    // inventory commit, and the aged Sheets intent happen exclusively via markSpreadsheetDelivered.
-    const packageRow = await tx.leadDeliveryExportPackage.create({
-      data: {
-        leadOrderId: order.id,
-        clientAccountId: order.clientAccountId,
-        format: BUYER_CSV_FORMAT,
-        rowCount: built.rows.length,
-        contentSha256: built.contentSha256,
-        idempotencyKey,
-        fieldSchemaVersion: built.fieldSchemaVersion,
-        allocationIdsJson: built.allocationIds,
-        csvContent: built.csv,
-        metadataJson: metadata,
-        createdBy: input.createdBy?.trim() || null,
-      },
-    });
-
-    return {
-      ok: true as const,
-      exportId: packageRow.id,
-      orderId: order.id,
-      clientAccountId: order.clientAccountId,
-      orderNumber: order.orderNumber,
-      rowCount: built.rows.length,
-      allocationIds: built.allocationIds,
-      fieldSchemaVersion: built.fieldSchemaVersion,
-      contentSha256: built.contentSha256,
-      filename: filenameForExport({
-        clientDisplayName: order.clientDisplayName,
-        clientAccountId: order.clientAccountId,
-        orderNumber: order.orderNumber,
-        nicheKey: metadata.niche,
-        statesJson: order.statesJson,
-        commerceAgeBucketKey: metadata.commerceAgeBucketKey,
-        rowCount: built.rows.length,
-      }),
-      idempotentReplay: false,
-      metadata,
-    };
+    throw err;
+  }
+  logger.info("buyer_csv_export.commit_timing", {
+    orderId: order.id,
+    rowCount: built.rows.length,
+    prepareMs,
+    transactionMs: Date.now() - transactionStarted,
+    outcome: recorded.ok ? "stored" : recorded.code,
   });
+  return recorded;
 }
 
 export async function getBuyerCsvExportDownload(

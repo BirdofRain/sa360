@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, describe, it } from "node:test";
 
+import { Prisma } from "@prisma/client";
+
 import { evaluatePplBuyerReadyEligibility } from "./ppl-buyer-ready-eligibility.js";
 import {
   BUYER_CSV_COLUMNS,
   SPREADSHEET_DELIVERY_CONFIRM_PHRASE,
   SPREADSHEET_DELIVERY_EVIDENCE_NOTE,
   assertBuyerCsvColumns,
+  commitBuyerCsvExport,
   extractBuyerCsvFields,
   isPplCsvExportEnabled,
   leadDateOnlyUtc,
@@ -209,6 +212,178 @@ describe("buyer-csv-export allowlist", () => {
     assert.doesNotMatch(csv, /proof/i);
     assert.doesNotMatch(csv, /cost/i);
     assert.doesNotMatch(csv, /hidden-agent|hidden-supplier|uid-should-not-appear|99\.99/);
+  });
+
+  it("keeps CSV generation outside the package-insert transaction", () => {
+    const src = readFileSync(new URL("./buyer-csv-export.service.ts", import.meta.url), "utf8");
+    const start = src.indexOf("const transactionStarted = Date.now();");
+    const end = src.indexOf('logger.info("buyer_csv_export.commit_timing"');
+    assert.ok(start > 0 && end > start);
+    const transactionSlice = src.slice(start, end);
+    assert.equal(transactionSlice.includes("buildCsvForActiveSchema"), false);
+    assert.equal(transactionSlice.includes("normalizedPayloadJson"), false);
+    assert.match(transactionSlice, /lockExportableAllocations/);
+    assert.match(src, /ORDER BY id\s+FOR UPDATE/);
+    assert.match(transactionSlice, /timeout: BUYER_CSV_COMMIT_TRANSACTION_TIMEOUT_MS/);
+    assert.match(transactionSlice, /export_snapshot_changed/);
+  });
+
+  it("refuses to persist when the locked allocation snapshot changes", async () => {
+    process.env.SA360_PPL_CSV_EXPORT_ENABLED = "true";
+    const allocation = {
+      id: "alloc_1",
+      status: "reserved" as const,
+      sourceLeadEventId: "evt_1",
+      leadInventoryItemId: "item_1",
+      sourceLeadEvent: {
+        receivedAt: new Date("2024-01-01T00:00:00.000Z"),
+        normalizedPayloadJson: {
+          contact: {
+            first_name: "Ada",
+            last_name: "Lovelace",
+            phone_e164: "+12025550100",
+            email: "ada@example.com",
+            state: "NC",
+          },
+          lead_details: { consumer_age: 68, niche: { branch_of_service: "Army", primary_concern: "burial" } },
+        },
+        rawPayloadJson: {},
+        enrichmentMetadataJson: {},
+      },
+      leadInventoryItem: {
+        id: "item_1",
+        generatedAt: new Date("2024-06-15T00:00:00.000Z"),
+        nicheKey: "vet",
+        status: "reserved",
+        normalizedState: "NC",
+        metadataJson: {},
+      },
+    };
+    let reads = 0;
+    const created: unknown[] = [];
+    const db = {
+      leadOrder: {
+        findUnique: async () => ({
+          id: "ord_1",
+          clientAccountId: "acct_a",
+          clientDisplayName: "Valley Vet",
+          orderNumber: "LO-1075",
+          requestedQuantity: 1,
+          nicheKey: "vet",
+          statesJson: ["NC"],
+          campaignType: "aged",
+          notes: null,
+        }),
+      },
+      leadAllocation: {
+        findMany: async () => {
+          reads += 1;
+          if (reads === 1) return [allocation];
+          return [{ ...allocation, status: "released" as const }];
+        },
+      },
+      leadDeliveryExportPackage: {
+        findUnique: async () => null,
+        create: async (args: { data: unknown }) => {
+          created.push(args.data);
+          return { id: "pkg_should_not_exist", ...(args.data as object) };
+        },
+      },
+      $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(db),
+    };
+    const result = await commitBuyerCsvExport(
+      { orderId: "ord_1", idempotencyKey: "k-snapshot" },
+      db as never
+    );
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.equal(result.code, "export_snapshot_changed");
+    assert.deepEqual(created, []);
+  });
+
+  it("replays the stored package when a concurrent insert loses the idempotency key", async () => {
+    process.env.SA360_PPL_CSV_EXPORT_ENABLED = "true";
+    const allocation = {
+      id: "alloc_1",
+      status: "reserved" as const,
+      sourceLeadEventId: "evt_1",
+      leadInventoryItemId: "item_1",
+      sourceLeadEvent: {
+        receivedAt: new Date("2024-01-01T00:00:00.000Z"),
+        normalizedPayloadJson: {
+          contact: {
+            first_name: "Ada",
+            last_name: "Lovelace",
+            phone_e164: "+12025550100",
+            email: "ada@example.com",
+            state: "NC",
+          },
+          lead_details: { consumer_age: 68, niche: { branch_of_service: "Army" } },
+        },
+        rawPayloadJson: {},
+        enrichmentMetadataJson: {},
+      },
+      leadInventoryItem: {
+        id: "item_1",
+        generatedAt: new Date("2024-06-15T00:00:00.000Z"),
+        nicheKey: "vet",
+        status: "reserved",
+        normalizedState: "NC",
+        metadataJson: {},
+      },
+    };
+    const stored = {
+      id: "pkg_existing",
+      leadOrderId: "ord_1",
+      clientAccountId: "acct_a",
+      rowCount: 1,
+      contentSha256: "abc",
+      fieldSchemaVersion: "buyer_csv_v4",
+      allocationIdsJson: ["alloc_1"],
+      metadataJson: { niche: "vet", commerceAgeBucketKey: null },
+    };
+    let lookups = 0;
+    const db = {
+      leadOrder: {
+        findUnique: async () => ({
+          id: "ord_1",
+          clientAccountId: "acct_a",
+          clientDisplayName: "Valley Vet",
+          orderNumber: "LO-1075",
+          requestedQuantity: 1,
+          nicheKey: "vet",
+          statesJson: ["NC"],
+          campaignType: "aged",
+          notes: null,
+        }),
+      },
+      leadAllocation: { findMany: async () => [allocation] },
+      leadDeliveryExportPackage: {
+        findUnique: async () => {
+          lookups += 1;
+          return lookups === 1 ? null : stored;
+        },
+        create: async () => {
+          throw new Error("create should not be reached after P2002");
+        },
+      },
+      $transaction: async () => {
+        throw new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+          code: "P2002",
+          clientVersion: "test",
+          meta: { target: ["idempotencyKey"] },
+        });
+      },
+    };
+    const result = await commitBuyerCsvExport(
+      { orderId: "ord_1", idempotencyKey: "k-race" },
+      db as never
+    );
+    assert.equal(result.ok, true);
+    if (!result.ok) return;
+    assert.equal(result.idempotentReplay, true);
+    assert.equal(result.exportId, "pkg_existing");
+    assert.equal(result.rowCount, 1);
   });
 
   it("gates on isPplCsvExportEnabled / SA360_PPL_CSV_EXPORT_ENABLED", () => {

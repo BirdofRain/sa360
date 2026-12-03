@@ -425,3 +425,56 @@ test("resolved inventory niches still activate through campaign intake", () => {
     assert.equal(result.blockerCodes.includes("required_fields_missing"), false, nicheKey);
   }
 });
+
+test("a trusted Veteran payload on a Mortgage source stays pending_review", () => {
+  const sourceLeadEvent = {
+    ...baseEvent,
+    sourceProvider: "leadcapture_io" as const,
+    sourceSystem: "leadcapture_io_nextgen" as const,
+    normalizedPayloadJson: {
+      phone_e164: "+15550100001",
+      email: "masked@example.com",
+      state: "TX",
+      routing: {
+        niche_key: "VET",
+        niche_label: "Veteran",
+        source_association_niche: {
+          status: "conflict",
+          reasonCodes: ["niche_classification_conflict"],
+          leadTypeKey: "mortgage_web_form",
+        },
+      },
+    },
+  };
+  const intake = assessCampaignInventoryIntakeActivation({
+    item: {
+      ...baseItem,
+      nicheKey: "vet",
+      sourceProvider: "leadcapture_io",
+      sourceLane: "leadcapture_io",
+      generatedAt: new Date("2026-07-01T00:00:00.000Z"),
+      metadataJson: { provenanceKind: "campaign", sourceLeadEventId: "evt_1" },
+    },
+    lot: { ...baseLot, sourceLane: "leadcapture_io", sourceProvider: "leadcapture_io" },
+    sourceLeadEvent,
+    leadProof: null,
+    verification: null,
+    allocations: [],
+    ageBands: DEFAULT_AGE_BANDS_V1,
+    evaluatedAt: new Date("2026-08-26T00:00:00.000Z"),
+  });
+  assert.equal(intake.activate, false);
+  assert.equal(intake.status, "pending_review");
+  assert.equal(intake.blockerCodes.includes("niche_classification_conflict"), true);
+
+  const review = assess({
+    item: { nicheKey: "vet", sourceProvider: "leadcapture_io", sourceLane: "leadcapture_io" },
+    sourceLeadEvent,
+  });
+  assert.equal(review.eligible, false);
+  assert.equal(review.blockerCodes.includes("niche_classification_conflict"), true);
+  assert.equal(
+    (sourceLeadEvent.normalizedPayloadJson.routing as { niche_key: string }).niche_key,
+    "VET"
+  );
+});

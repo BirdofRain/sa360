@@ -92,6 +92,7 @@ export function applyConfirmedSourceLeadTypeNiche(input: {
       status: "agreement",
       reasonCodes: [],
     };
+    // An agreeing label already stored stays. A blank label takes the canonical one.
     if (!trim(routing.niche_label)) routing.niche_label = niche.nicheLabel;
     routing.source_association_niche = record;
     return record;
@@ -113,7 +114,9 @@ export function applyConfirmedSourceLeadTypeNiche(input: {
   }
 
   routing.niche_key = niche.inventoryNicheKey;
-  if (!trim(routing.niche_label)) routing.niche_label = niche.nicheLabel;
+  // The winning key replaces an untrusted label too. A leftover "Veteran" label
+  // must not stay beside mortgage_protection or vet_mortgage.
+  routing.niche_label = niche.nicheLabel;
   const record: SourceAssociationNicheRecord = {
     ...base,
     status: "resolved",

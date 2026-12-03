@@ -61,6 +61,7 @@ export const REVIEW_BLOCKER_CODES = [
   "fulfillment_limit_invalid",
   "required_fields_missing",
   "commercial_policy_blocked",
+  "niche_classification_conflict",
 ] as const;
 
 export type ReviewBlockerCode = (typeof REVIEW_BLOCKER_CODES)[number];

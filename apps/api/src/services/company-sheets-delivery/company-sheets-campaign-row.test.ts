@@ -573,6 +573,20 @@ test("Vet Web Form parent URL fills a blank lead type and does not replace an ex
     }),
     "NURSE"
   );
+  assert.equal(
+    leadTypeOf({
+      state: { lead_type: "VET" },
+      routing: {
+        niche_key: "mortgage_protection",
+        niche_label: "Mortgage Protection",
+        source_association_niche: {
+          status: "resolved",
+          leadTypeLabel: "Mortgage Web Form",
+        },
+      },
+    }),
+    "VET"
+  );
 });
 
 function savedDecision(status: "resolved" | "agreement" | "conflict" | "unresolved", key: string, label: string | null) {

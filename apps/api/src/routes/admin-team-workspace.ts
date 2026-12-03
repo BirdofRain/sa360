@@ -5,6 +5,7 @@ import { verifyAdminApiKey } from "../lib/admin-auth.js";
 import { CLIENT_PORTAL_KEY_HEADER } from "../lib/client-portal-auth.js";
 import { WORKSPACE_KEY_HEADER } from "../lib/workspace-auth.js";
 import { CLIENT_PORTAL_ASSERTION_HEADER } from "@sa360/shared/client-portal-assertion";
+import { registerStaffPortalPreviewRoutes } from "./admin-team-workspace-portal-preview.js";
 import { readSourceCampaignReview } from "../services/team-workspace/source-campaign-review-read.js";
 import {
   TEAM_WORKSPACE_CLIENT_ID,
@@ -56,6 +57,8 @@ export const adminTeamWorkspaceRoutes: FastifyPluginAsync<TeamWorkspaceRouteOpti
     if (!result.ok) return reply.status(result.statusCode).send({ ok: false, error: result.code });
     return reply.send(result.body);
   });
+
+  await registerStaffPortalPreviewRoutes(app, { db, env });
 };
 
 async function authorize(request: FastifyRequest, reply: FastifyReply): Promise<boolean> {

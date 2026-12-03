@@ -11,14 +11,25 @@ export const LEADCAPTURE_INVENTORY_NICHE_KEYS = [
   "health_insurance",
   "trucker_life",
   "mortgage_protection",
+  "vet_mortgage",
   "final_expense",
+  "iul",
 ] as const;
 
 export type LeadCaptureInventoryNicheKey = (typeof LEADCAPTURE_INVENTORY_NICHE_KEYS)[number];
 
 export type ParsedLeadCaptureNameNiche = {
   inventoryNicheKey: LeadCaptureInventoryNicheKey;
-  recognizedNicheKey: "VET" | "NURSE" | "HEALTH" | "TRUCKER" | "MORTGAGE" | undefined;
+  recognizedNicheKey:
+    | "VET"
+    | "VET_MORTGAGE"
+    | "NURSE"
+    | "HEALTH"
+    | "TRUCKER"
+    | "MORTGAGE"
+    | "FEX"
+    | "IUL"
+    | undefined;
 };
 
 function normalizeLabel(value: string): string {
@@ -34,6 +45,10 @@ const NAME_PATTERNS: ReadonlyArray<{
   re: RegExp;
   parsed: ParsedLeadCaptureNameNiche;
 }> = [
+  {
+    re: /\b(?:veterans?|vets?)\s+mortgage(?:\s+protection)?\b/,
+    parsed: { inventoryNicheKey: "vet_mortgage", recognizedNicheKey: "VET_MORTGAGE" },
+  },
   {
     re: /\blife insurance for veterans?\b/,
     parsed: { inventoryNicheKey: "vet_fex", recognizedNicheKey: "VET" },
@@ -64,7 +79,11 @@ const NAME_PATTERNS: ReadonlyArray<{
   },
   {
     re: /\bfinal expense\b/,
-    parsed: { inventoryNicheKey: "final_expense", recognizedNicheKey: undefined },
+    parsed: { inventoryNicheKey: "final_expense", recognizedNicheKey: "FEX" },
+  },
+  {
+    re: /\bindexed universal life\b|\biul\b/,
+    parsed: { inventoryNicheKey: "iul", recognizedNicheKey: "IUL" },
   },
 ];
 

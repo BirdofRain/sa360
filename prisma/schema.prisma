@@ -1246,6 +1246,8 @@ model SourceFunnel {
   /// Controlled campaign Lead Type key. Null until an operator sets one.
   /// No database default and no backfill. Routing reads it only from the
   /// source association that won; it is not inferred from URL, niche, or product.
+  /// SourceFunnel_leadTypeKey_chk lists the same keys as CAMPAIGN_LEAD_TYPE_KEYS.
+  /// Adding a key requires a new migration. It does not enable delivery.
   leadTypeKey              String?
   /// Request-only registry links. Saving a binding does not confirm origin.
   clientCampaignSourceBindings ClientCampaignSourceBinding[]

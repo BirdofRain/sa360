@@ -547,6 +547,46 @@ test("Vet Web Form parent URL fills a blank lead type and does not replace an ex
     }),
     "Final Expense"
   );
+  assert.equal(
+    leadTypeOf({
+      state: {},
+      routing: {
+        niche_key: "mortgage_protection",
+        source_association_niche: {
+          status: "resolved",
+          leadTypeLabel: "Mortgage Web Form",
+        },
+        source_intake: { parent_url_key: "go.themortgageprotectionadvisors.com/learn-mp-michael-panza" },
+      },
+    }),
+    "Mortgage Web Form"
+  );
+  assert.equal(
+    leadTypeOf({
+      state: { lead_type: "NURSE" },
+      routing: {
+        source_association_niche: {
+          status: "conflict",
+          leadTypeLabel: "Mortgage Web Form",
+        },
+      },
+    }),
+    "NURSE"
+  );
+  assert.equal(
+    leadTypeOf({
+      state: { lead_type: "VET" },
+      routing: {
+        niche_key: "mortgage_protection",
+        niche_label: "Mortgage Protection",
+        source_association_niche: {
+          status: "resolved",
+          leadTypeLabel: "Mortgage Web Form",
+        },
+      },
+    }),
+    "VET"
+  );
 });
 
 function savedDecision(status: "resolved" | "agreement" | "conflict" | "unresolved", key: string, label: string | null) {

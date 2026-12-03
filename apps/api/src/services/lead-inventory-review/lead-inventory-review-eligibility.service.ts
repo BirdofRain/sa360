@@ -275,6 +275,10 @@ export function assessLeadInventoryActivationEligibility(
     blockers.add("required_fields_missing");
   }
 
+  if (sourceAssociationNicheConflict(input.sourceLeadEvent?.normalizedPayloadJson)) {
+    blockers.add("niche_classification_conflict");
+  }
+
   if (input.item.inventoryClass === "aged" && input.lot?.status === "archived") {
     blockers.add("commercial_policy_blocked");
   }
@@ -345,6 +349,19 @@ const CAMPAIGN_INTAKE_EXEMPT_BLOCKERS = new Set<ReviewBlockerCode>([
   "age_band_unresolved",
   "duplicate_status_unchecked",
 ]);
+
+/**
+ * A confirmed source Lead Type that disagrees with a trusted payload niche.
+ * The payload niche and its label stay. Inventory must not auto-activate.
+ */
+function sourceAssociationNicheConflict(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  const routing = (payload as Record<string, unknown>).routing;
+  if (!routing || typeof routing !== "object" || Array.isArray(routing)) return false;
+  const record = (routing as Record<string, unknown>).source_association_niche;
+  if (!record || typeof record !== "object" || Array.isArray(record)) return false;
+  return (record as Record<string, unknown>).status === "conflict";
+}
 
 /** Empty / placeholder niches are not resolved sellable catalog keys. */
 export function isUnresolvedInventoryNicheKey(nicheKey: string | null | undefined): boolean {

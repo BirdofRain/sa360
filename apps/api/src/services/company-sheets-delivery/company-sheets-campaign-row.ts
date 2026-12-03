@@ -241,10 +241,20 @@ export function projectSheetsLeadType(input: CampaignSheetLeadInput): { value: s
  * stamp, so that parent URL fills Vet Web Form. A different route stays blank
  * or uses the stored product/niche fallback.
  */
+function readSourceAssociationLeadTypeLabel(payload: Record<string, unknown>): string {
+  const routing = asRecord(payload.routing);
+  const record = asRecord(routing?.source_association_niche);
+  if (!record) return "";
+  if (record.status !== "resolved" && record.status !== "agreement") return "";
+  return readString(record.leadTypeLabel);
+}
+
 function readLegacyLeadType(payload: Record<string, unknown>): string {
   const state = asRecord(payload.state);
   const explicit = readString(state?.lead_type);
   if (explicit) return explicit;
+  const associated = readSourceAssociationLeadTypeLabel(payload);
+  if (associated) return associated;
   const intake = sourceIntake(payload);
   if (readString(intake?.parent_url_key) === VET_WEB_FORM_PARENT_URL_KEY) return VET_WEB_FORM_LEAD_TYPE;
   const routing = asRecord(payload.routing);

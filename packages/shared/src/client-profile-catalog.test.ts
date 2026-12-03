@@ -19,6 +19,7 @@ test("client profile catalog keeps the requested products and niches", () => {
     CLIENT_PROFILE_NICHE_OPTIONS.map((option) => [option.value, option.label]),
     [
       ["VET", "VETERAN"],
+      ["VET_MORTGAGE", "VETERAN MORTGAGE"],
       ["NURSE", "NURSE"],
       ["MTG", "MORTGAGE"],
       ["TRUCKER", "TRUCKER"],

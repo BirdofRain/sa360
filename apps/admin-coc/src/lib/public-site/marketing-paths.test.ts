@@ -69,6 +69,8 @@ test("public hostname allow-list is get-started, portal, and portal BFF only", (
     "/api/fulfillment-ops/orders",
     "/api/lead-inventory/review/summary",
     "/source-intake",
+    "/marketing/funnels",
+    "/marketing/landing",
     "/dev/portal-journey",
     "/integrations/oauth/callback",
     "/ghl-connections",

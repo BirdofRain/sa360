@@ -115,6 +115,54 @@ export function requireSafeTestDatabaseUrl(): string {
   return assertSafeTestDatabaseUrl(current);
 }
 
+export type ExplicitTestDatabaseTarget = {
+  host: string;
+  port: string;
+  database: string;
+};
+
+/**
+ * Fail closed before any write-capable integration test.
+ * Requires SA360_TEST_DATABASE_URL. A general DATABASE_URL is not a substitute.
+ * When both are set they must name the same local test database, host, and port.
+ * The result has no user, password, or full URL.
+ */
+export function assertExplicitTestDatabaseTarget(env: {
+  SA360_TEST_DATABASE_URL?: string | null;
+  DATABASE_URL?: string | null;
+} = process.env): ExplicitTestDatabaseTarget {
+  const explicit = env.SA360_TEST_DATABASE_URL?.trim() ?? "";
+  if (!explicit) {
+    throw new Error(
+      "SA360_TEST_DATABASE_URL is required before a write-capable integration test. " +
+        "DATABASE_URL is not an acceptable substitute."
+    );
+  }
+  const designated = parseSafeTestDatabaseUrlIdentity(explicit);
+  const ambient = env.DATABASE_URL?.trim() ?? "";
+  if (ambient) {
+    let resolved: SafeTestDatabaseUrlIdentity;
+    try {
+      resolved = parseSafeTestDatabaseUrlIdentity(ambient);
+    } catch {
+      throw new Error(
+        "Test database target is ambiguous: DATABASE_URL is set and is not the designated local test database."
+      );
+    }
+    if (
+      resolved.host !== designated.host ||
+      resolved.port !== designated.port ||
+      resolved.database !== designated.database
+    ) {
+      throw new Error(
+        `Test database target is ambiguous: SA360_TEST_DATABASE_URL selects ${designated.host}:${designated.port}/${designated.database} ` +
+          `and DATABASE_URL selects ${resolved.host}:${resolved.port}/${resolved.database}.`
+      );
+    }
+  }
+  return { host: designated.host, port: designated.port, database: designated.database };
+}
+
 /**
  * Node's test worker does not put `--test` on `process.argv`, and a shell that
  * already exported `NODE_ENV=development` keeps that value. `NODE_TEST_CONTEXT`

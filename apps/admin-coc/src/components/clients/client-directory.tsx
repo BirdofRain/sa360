@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { ClientsList } from "@/components/clients/clients-list";
@@ -27,6 +28,7 @@ export function ClientDirectory({
   initialPage: number;
   pageSize?: number;
 }) {
+  const router = useRouter();
   const [query, setQuery] = useState(initialQuery);
   const [page, setPage] = useState(initialPage);
   // The server payload can be the unfiltered directory when Back restores a
@@ -128,6 +130,14 @@ export function ClientDirectory({
         <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/50 px-4 py-8 text-center">
           <Button type="button" variant="outline" onClick={() => updateQuery("")}>
             Clear search
+          </Button>
+        </div>
+      ) : null}
+
+      {loadError ? (
+        <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/50 px-4 py-8 text-center">
+          <Button type="button" variant="outline" onClick={() => router.refresh()}>
+            Try again
           </Button>
         </div>
       ) : null}

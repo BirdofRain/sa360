@@ -40,37 +40,61 @@ export function clientSearchModeFromAccess(access: StaffClientSearchAccess): Cli
   return null;
 }
 
-function toHit(item: ClientAccountListItem, mode: ClientSearchMode): StaffClientSearchHit {
+export type StaffClientSearchIndexResponse =
+  | { ok: true; items: StaffClientSearchHit[] }
+  | { ok: false; error: string };
+
+/** Fields the finder may return. Everything else on the directory row stays on the server. */
+export const STAFF_CLIENT_SEARCH_HIT_KEYS = [
+  "clientAccountId",
+  "clientDisplayName",
+  "ghlLocationName",
+  "destinationSubaccountIdGhl",
+  "href",
+] as const;
+
+export function projectStaffClientSearchHit(item: ClientAccountListItem, mode: ClientSearchMode): StaffClientSearchHit {
   return {
     clientAccountId: item.clientAccountId,
     clientDisplayName: item.clientDisplayName,
     ghlLocationName: item.ghlLocationName?.trim() || null,
-    destinationSubaccountIdGhl: item.destinationSubaccountIdGhl,
+    destinationSubaccountIdGhl: item.destinationSubaccountIdGhl?.trim() || null,
     href: clientDirectoryHref(mode, item.clientAccountId),
   };
 }
 
 /**
- * Read-only search over the existing authorized client list.
+ * One authorized directory read, projected to finder fields.
  * Signed-out, observer, customer, and limited sessions never call `load`.
+ * The caller filters this index locally instead of repeating the read per keystroke.
  */
-export async function runStaffClientSearch(
+export async function loadStaffClientSearchIndex(
   access: StaffClientSearchAccess,
-  rawQuery: string,
   load: () => Promise<StaffClientDirectoryLoad>
-): Promise<StaffClientSearchResponse> {
+): Promise<StaffClientSearchIndexResponse> {
   const mode = clientSearchModeFromAccess(access);
   if (!mode) return { ok: false, error: CLIENT_SEARCH_FORBIDDEN };
-  const query = normalizeClientSearchQuery(rawQuery);
-  if (!query) return { ok: true, items: [], total: 0 };
   const loaded = await load();
   if (!loaded.data) {
     return { ok: false, error: loaded.error?.trim() || CLIENT_SEARCH_UNAVAILABLE };
   }
-  const matches = filterClientDirectory(loaded.data.items, query);
+  return {
+    ok: true,
+    items: loaded.data.items.map((item) => projectStaffClientSearchHit(item, mode)),
+  };
+}
+
+/** Local finder page over an already loaded index. */
+export function searchStaffClientIndex(
+  items: readonly StaffClientSearchHit[],
+  rawQuery: string
+): StaffClientSearchResponse {
+  const query = normalizeClientSearchQuery(rawQuery);
+  if (!query) return { ok: true, items: [], total: 0 };
+  const matches = filterClientDirectory(items, query);
   return {
     ok: true,
     total: matches.length,
-    items: matches.slice(0, CLIENT_FINDER_RESULT_LIMIT).map((item) => toHit(item, mode)),
+    items: matches.slice(0, CLIENT_FINDER_RESULT_LIMIT),
   };
 }

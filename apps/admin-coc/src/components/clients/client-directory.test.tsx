@@ -7,6 +7,7 @@ import React from "react";
 import type { ClientAccountListItem } from "@/lib/clients/types";
 
 const deleted: string[] = [];
+const refreshes: string[] = [];
 const originalLoad = (module as NodeModule & { _load: typeof module._load })._load;
 (module as NodeModule & { _load: typeof module._load })._load = function (
   request: string,
@@ -14,7 +15,15 @@ const originalLoad = (module as NodeModule & { _load: typeof module._load })._lo
   isMain: boolean
 ) {
   if (request === "next/navigation") {
-    return { useRouter: () => ({ push: () => undefined, refresh: () => undefined, replace: () => undefined }) };
+    return {
+      useRouter: () => ({
+        push: () => undefined,
+        refresh: () => {
+          refreshes.push("refresh");
+        },
+        replace: () => undefined,
+      }),
+    };
   }
   if (request === "@/app/actions/clients") {
     return {
@@ -83,6 +92,7 @@ test.before(async () => {
 test.afterEach(() => {
   cleanup();
   deleted.length = 0;
+  refreshes.length = 0;
   window.location.href = "http://localhost:3000/clients";
 });
 
@@ -163,6 +173,8 @@ test("a query with no match offers clear and a failed load does not report zero 
   assert.match(screen.getByRole("alert").textContent ?? "", /Admin API request failed/);
   assert.equal(screen.queryByText(/No clients match/), null);
   assert.equal(screen.queryByText(/No client accounts yet/), null);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  assert.deepEqual(refreshes, ["refresh"]);
 });
 
 test("Enter in the search field does not delete a client", () => {

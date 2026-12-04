@@ -7,12 +7,12 @@ import React from "react";
 const nav = { pathname: "/orders" };
 const pushes: string[] = [];
 const searches: string[] = [];
-type FinderResult =
-  | { ok: true; items: Array<Record<string, string | null>>; total: number }
+type FinderIndex =
+  | { ok: true; items: Array<Record<string, string | null>> }
   | { ok: false; error: string };
-let searchResult: FinderResult = { ok: true, items: [], total: 0 };
-let searchImpl: (query: string) => Promise<FinderResult> = async (query) => {
-  searches.push(query);
+let searchResult: FinderIndex = { ok: true, items: [] };
+let searchImpl: () => Promise<FinderIndex> = async () => {
+  searches.push("load");
   return searchResult;
 };
 
@@ -31,12 +31,13 @@ const originalLoad = (module as NodeModule & { _load: typeof module._load })._lo
         },
         refresh: () => undefined,
         replace: () => undefined,
+        prefetch: () => undefined,
       }),
     };
   }
   if (request === "@/app/actions/client-search") {
     return {
-      searchStaffClients: (query: string) => searchImpl(query),
+      loadStaffClientSearchIndexAction: () => searchImpl(),
     };
   }
   return originalLoad.call(this, request, parent, isMain);
@@ -53,9 +54,9 @@ test.afterEach(() => {
   nav.pathname = "/orders";
   pushes.length = 0;
   searches.length = 0;
-  searchResult = { ok: true, items: [], total: 0 };
-  searchImpl = async (query) => {
-    searches.push(query);
+  searchResult = { ok: true, items: [] };
+  searchImpl = async () => {
+    searches.push("load");
     return searchResult;
   };
   document.getElementById("client-directory-search")?.remove();
@@ -90,13 +91,13 @@ test("on Clients & Subaccounts the header focuses the table search", () => {
   input.blur();
   fireEvent.keyDown(window, { key: "k", metaKey: true });
   assert.equal(document.activeElement, input);
+  assert.deepEqual(searches, []);
 });
 
 test("elsewhere Ctrl+K opens one finder and Enter follows the authorized result", async () => {
   nav.pathname = "/orders";
   searchResult = {
     ok: true,
-    total: 1,
     items: [
       {
         clientAccountId: "diego_martinez_lozada",
@@ -114,6 +115,8 @@ test("elsewhere Ctrl+K opens one finder and Enter follows the authorized result"
 
   fireEvent.keyDown(window, { key: "k", ctrlKey: true });
   assert.ok(screen.getByRole("dialog", { name: "Search clients" }));
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.deepEqual(searches, []);
   const field = document.getElementById("staff-client-finder");
   assert.ok(field instanceof HTMLInputElement);
   assert.notEqual(document.activeElement, directory);
@@ -124,16 +127,32 @@ test("elsewhere Ctrl+K opens one finder and Enter follows the authorized result"
   assert.equal(result.getAttribute("href"), "/clients/diego_martinez_lozada");
   assert.match(result.textContent ?? "", /diego_martinez_lozada/);
   assert.match(result.textContent ?? "", /Lozada Agency/);
+  fireEvent.change(field, { target: { value: "lozada" } });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(searches, ["load"]);
 
   fireEvent.keyDown(field, { key: "Enter" });
   assert.deepEqual(pushes, ["/clients/diego_martinez_lozada"]);
+  assert.deepEqual(searches, ["load"]);
+  assert.equal(document.querySelector("[role='dialog']"), null);
+});
+
+test("Escape closes the finder and returns focus to Search clients", () => {
+  render(<DashboardHeader title="Orders" clientSearch="admin" />);
+  const button = document.querySelector("button[aria-label='Search clients']");
+  assert.ok(button instanceof HTMLButtonElement);
+  fireEvent.click(button);
+  const field = document.getElementById("staff-client-finder");
+  assert.ok(field instanceof HTMLInputElement);
+  fireEvent.keyDown(field, { key: "Escape" });
+  assert.equal(document.querySelector("[role='dialog']"), null);
+  assert.equal(document.activeElement, button);
 });
 
 test("a workspace finder uses the Team Workspace client route", async () => {
   nav.pathname = "/team-workspace";
   searchResult = {
     ok: true,
-    total: 1,
     items: [
       {
         clientAccountId: "diego_martinez_lozada",
@@ -156,26 +175,11 @@ test("a workspace finder uses the Team Workspace client route", async () => {
 });
 
 test("an older finder response does not replace a newer query", async () => {
-  let releaseOlder: (result: FinderResult) => void = () => undefined;
-  searchImpl = (query) => {
-    searches.push(query);
-    if (query === "di") {
-      return new Promise((resolve) => {
-        releaseOlder = resolve;
-      });
-    }
-    return Promise.resolve({
-      ok: true,
-      total: 1,
-      items: [
-        {
-          clientAccountId: "diego_martinez_lozada",
-          clientDisplayName: "Diego Martinez Lozada",
-          ghlLocationName: null,
-          destinationSubaccountIdGhl: null,
-          href: "/clients/diego_martinez_lozada",
-        },
-      ],
+  let releaseOlder: (result: FinderIndex) => void = () => undefined;
+  searchImpl = () => {
+    searches.push("load");
+    return new Promise((resolve) => {
+      releaseOlder = resolve;
     });
   };
   render(<DashboardHeader title="Orders" clientSearch="admin" />);
@@ -186,11 +190,10 @@ test("an older finder response does not replace a newer query", async () => {
   await new Promise((resolve) => setTimeout(resolve, 250));
   fireEvent.change(field, { target: { value: "diego" } });
   await new Promise((resolve) => setTimeout(resolve, 250));
-  assert.equal((await screen.findByRole("link", { name: /Diego Martinez Lozada/ })).getAttribute("href"), "/clients/diego_martinez_lozada");
+  assert.deepEqual(searches, ["load"]);
 
   releaseOlder({
     ok: true,
-    total: 1,
     items: [
       {
         clientAccountId: "older_match",
@@ -198,6 +201,13 @@ test("an older finder response does not replace a newer query", async () => {
         ghlLocationName: null,
         destinationSubaccountIdGhl: null,
         href: "/clients/older_match",
+      },
+      {
+        clientAccountId: "diego_martinez_lozada",
+        clientDisplayName: "Diego Martinez Lozada",
+        ghlLocationName: null,
+        destinationSubaccountIdGhl: null,
+        href: "/clients/diego_martinez_lozada",
       },
     ],
   });

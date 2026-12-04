@@ -39,6 +39,7 @@ const STAFF_WORKSPACE_ACTIONS = new Map<string, "team_workspace" | "team_manager
   ["readExternalWebhookDestinationAction", "team_workspace"],
   ["preflightExternalWebhookDestinationAction", "team_manager"],
   ["saveExternalWebhookDestinationAction", "team_manager"],
+  ["loadStaffClientSearchIndexAction", "team_workspace"],
   ["readClientCampaignAction", "team_workspace"],
   ["createClientCampaignAction", "team_manager"],
   ["updateClientCampaignAction", "team_manager"],

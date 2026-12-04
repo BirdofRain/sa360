@@ -5,21 +5,29 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 
-import { searchStaffClients } from "@/app/actions/client-search";
+import { loadStaffClientSearchIndexAction } from "@/app/actions/client-search";
 import {
   CLIENT_FINDER_DEBOUNCE_MS,
   isClientDirectoryPath,
   type ClientSearchMode,
 } from "@/lib/clients/client-directory-search";
-import type { StaffClientSearchHit, StaffClientSearchResponse } from "@/lib/clients/staff-client-search";
+import {
+  searchStaffClientIndex,
+  type StaffClientSearchHit,
+  type StaffClientSearchIndexResponse,
+  type StaffClientSearchResponse,
+} from "@/lib/clients/staff-client-search";
 
 export function ClientSearchControl({ mode }: { mode: ClientSearchMode }) {
   const pathname = usePathname();
   const router = useRouter();
   const panelId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
-  const requestRef = useRef(0);
   const openSearchRef = useRef<() => void>(() => undefined);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const queryRef = useRef("");
+  const indexRef = useRef<StaffClientSearchHit[] | null>(null);
+  const loadRef = useRef<Promise<StaffClientSearchIndexResponse> | null>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState(false);
@@ -48,27 +56,59 @@ export function ClientSearchControl({ mode }: { mode: ClientSearchMode }) {
     if (input instanceof HTMLInputElement) input.focus();
   }, [open]);
 
+  queryRef.current = query;
+
+  function ensureIndex(): Promise<StaffClientSearchIndexResponse> {
+    if (indexRef.current) return Promise.resolve({ ok: true, items: indexRef.current });
+    if (!loadRef.current) {
+      loadRef.current = loadStaffClientSearchIndexAction().then((response) => {
+        if (response.ok) indexRef.current = response.items;
+        else loadRef.current = null;
+        return response;
+      });
+    }
+    return loadRef.current;
+  }
+
   useEffect(() => {
     if (!open) return;
     const trimmed = query.trim();
     if (!trimmed) {
-      requestRef.current += 1;
       setPending(false);
       setResult(null);
       return;
     }
-    const requestId = ++requestRef.current;
+    if (indexRef.current) {
+      setResult(searchStaffClientIndex(indexRef.current, trimmed));
+      setPending(false);
+      setActiveIndex(0);
+      return;
+    }
+    let cancelled = false;
     setPending(true);
-    setResult(null);
     const timer = window.setTimeout(() => {
-      void searchStaffClients(trimmed).then((response) => {
-        if (requestRef.current !== requestId) return;
-        setResult(response);
+      void ensureIndex().then((response) => {
+        if (cancelled) return;
+        const current = queryRef.current.trim();
+        if (!current) {
+          setPending(false);
+          setResult(null);
+          return;
+        }
+        if (!response.ok) {
+          setResult(response);
+          setPending(false);
+          return;
+        }
+        setResult(searchStaffClientIndex(response.items, current));
         setPending(false);
         setActiveIndex(0);
       });
     }, CLIENT_FINDER_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [open, query]);
 
   useEffect(() => {
@@ -108,6 +148,7 @@ export function ClientSearchControl({ mode }: { mode: ClientSearchMode }) {
   return (
     <div ref={rootRef} className="relative">
       <button
+        ref={buttonRef}
         type="button"
         className="flex max-w-[46vw] items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100 sm:max-w-md"
         aria-label="Search clients"
@@ -152,6 +193,7 @@ export function ClientSearchControl({ mode }: { mode: ClientSearchMode }) {
                 if (event.key === "Escape") {
                   event.preventDefault();
                   setOpen(false);
+                  buttonRef.current?.focus();
                   return;
                 }
                 if (event.key === "ArrowDown") {

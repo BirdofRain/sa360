@@ -64,6 +64,8 @@ export type ClientAccountListItemDto = {
   primaryProductTypes: string[];
   hasGhlDestination: boolean;
   destinationSubaccountIdGhl: string | null;
+  /** Stored GHL location name. Null when no destination row or the name is blank. */
+  ghlLocationName: string | null;
   updatedAt: string;
 };
 
@@ -154,6 +156,7 @@ export function presentClientAccountListItem(
     primaryProductTypes: parseStringList(row.primaryProductTypes),
     hasGhlDestination: Boolean(row.ghlDestination),
     destinationSubaccountIdGhl: row.ghlDestination?.destinationSubaccountIdGhl ?? null,
+    ghlLocationName: row.ghlDestination?.locationName?.trim() || null,
     updatedAt: row.updatedAt.toISOString(),
   };
 }

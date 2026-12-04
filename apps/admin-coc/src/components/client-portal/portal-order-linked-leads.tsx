@@ -10,6 +10,7 @@ import {
   type PortalLeadView,
 } from "@/lib/client-portal/map-client-leads";
 import { portalLeadDetailPath } from "@/lib/client-portal/portal-lead-detail";
+import { portalSurfacePath } from "@/lib/client-portal/portal-surface";
 import {
   PORTAL_ORDER_LINKED_LEADS_EMPTY_HINT,
   PORTAL_ORDER_LINKED_LEADS_EMPTY_TITLE,
@@ -24,8 +25,8 @@ function receivedLabel(iso: string): string | null {
   return formatPortalDate(iso) ?? (Number.isNaN(new Date(iso).getTime()) ? null : formatRelativeTime(iso));
 }
 
-function LeadCard({ lead }: { lead: PortalLeadView }) {
-  const href = portalLeadDetailPath(lead.id);
+function LeadCard({ lead, basePath }: { lead: PortalLeadView; basePath?: string }) {
+  const href = portalSurfacePath(basePath, portalLeadDetailPath(lead.id));
   const received = receivedLabel(lead.receivedAt);
   return (
     <article className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_0_rgba(15,23,42,0.04)] md:hidden">
@@ -61,10 +62,12 @@ export function PortalOrderLinkedLeads({
   leads,
   error,
   hasMore = false,
+  basePath,
 }: {
   leads: PortalLeadView[];
   error?: string | null;
   hasMore?: boolean;
+  basePath?: string;
 }) {
   if (error) {
     return (
@@ -91,7 +94,7 @@ export function PortalOrderLinkedLeads({
       <div className="space-y-3 md:hidden">
         <h2 className="text-base font-medium text-slate-800">Leads from this order</h2>
         {leads.map((lead) => (
-          <LeadCard key={lead.id} lead={lead} />
+          <LeadCard key={lead.id} lead={lead} basePath={basePath} />
         ))}
         {hasMore ? (
           <p className="text-xs text-slate-500">{PORTAL_ORDER_LINKED_LEADS_FIRST_PAGE_NOTE}</p>
@@ -131,7 +134,7 @@ export function PortalOrderLinkedLeads({
                   </td>
                   <td className="px-4 py-3 align-top">
                     <Link
-                      href={portalLeadDetailPath(lead.id)}
+                      href={portalSurfacePath(basePath, portalLeadDetailPath(lead.id))}
                       className="inline-flex min-h-10 min-w-[44px] items-center text-sm font-medium text-slate-800 underline-offset-2 hover:underline"
                     >
                       View lead

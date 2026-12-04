@@ -249,4 +249,20 @@ describe("FoOrderList interest", () => {
     assert.ok(screen.getByText("Interest / Coming soon"));
     assert.ok(screen.getByText("Submitted / Payment pending"));
   });
+
+  it("opens Team Workspace from the stored client id", () => {
+    render(<FoOrderDetailDrawer order={pendingOrder()} open onOpenChange={() => undefined} isAdmin={false} />);
+    const link = screen.getByRole("link", { name: "Open client in Team Workspace" });
+    assert.equal(link.getAttribute("href"), "/team-workspace/acct_pacific");
+    cleanup();
+    render(
+      <FoOrderDetailDrawer
+        order={{ ...pendingOrder(), clientAccountId: undefined }}
+        open
+        onOpenChange={() => undefined}
+        isAdmin={false}
+      />
+    );
+    assert.equal(screen.queryByRole("link", { name: "Open client in Team Workspace" }), null);
+  });
 });

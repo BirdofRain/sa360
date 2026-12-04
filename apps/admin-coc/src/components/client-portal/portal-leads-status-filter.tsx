@@ -13,14 +13,17 @@ import {
   type PortalLeadListFilters,
   type PortalLeadListStatus,
 } from "@/lib/client-portal/portal-lead-list-status";
+import { portalSurfacePath } from "@/lib/client-portal/portal-surface";
 import { cn } from "@/lib/utils";
 
 export function PortalLeadsStatusFilter({
   active,
   filters,
+  basePath,
 }: {
   active: PortalLeadListStatus;
   filters?: PortalLeadListFilters;
+  basePath?: string;
 }) {
   const router = useRouter();
 
@@ -31,7 +34,7 @@ export function PortalLeadsStatusFilter({
     >
       {PORTAL_LEAD_LIST_STATUS_OPTIONS.map((option) => {
         const isActive = option.value === active;
-        const href = portalLeadListHref(option.value, filters);
+        const href = portalSurfacePath(basePath, portalLeadListHref(option.value, filters));
         return (
           <Link
             key={option.value}

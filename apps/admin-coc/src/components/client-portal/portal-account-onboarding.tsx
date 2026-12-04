@@ -123,12 +123,14 @@ export function PortalAccountOnboarding({
               <p className="mt-1 text-sm text-emerald-900">You’re ready to place an order.</p>
             </div>
           </div>
-          <Link
-            href="/portal/orders/new"
-            className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 sm:w-auto"
-          >
-            Place order
-          </Link>
+          {readOnly ? null : (
+            <Link
+              href="/portal/orders/new"
+              className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 sm:w-auto"
+            >
+              Place order
+            </Link>
+          )}
         </div>
       </section>
     );
@@ -145,6 +147,9 @@ export function PortalAccountOnboarding({
             Add your business details and lead interests so we can treat this account as ready
             to order.
           </p>
+          {readOnly ? (
+            <p className="mt-2 text-sm text-amber-900">Team preview cannot save account changes.</p>
+          ) : null}
         </div>
 
         <form className="grid gap-4" noValidate>

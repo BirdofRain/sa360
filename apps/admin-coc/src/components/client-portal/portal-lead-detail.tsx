@@ -19,6 +19,7 @@ import {
   portalCustomerState,
 } from "@/lib/client-portal/portal-lead-customer";
 import { portalLeadListPath, type PortalLeadListStatus } from "@/lib/client-portal/portal-lead-list-status";
+import { portalSurfacePath } from "@/lib/client-portal/portal-surface";
 import { formatPortalDisplayValue } from "@/lib/client-portal/portal-labels";
 
 import { PortalStatusPill } from "./portal-status-pill";
@@ -82,16 +83,18 @@ function timelineStatusLabel(status: PortalLeadTimelineItem["status"]): string {
 export function PortalLeadDetail({
   lead,
   listStatus = "all",
+  basePath,
 }: {
   lead: PortalLeadDetailView;
   listStatus?: PortalLeadListStatus;
+  basePath?: string;
 }) {
   const generatedAt = formatPortalDate(lead.receivedAt);
   const deliveredAt = formatPortalDate(lead.deliveredAt);
   const statusHeadline = portalLeadStatusHeadline(lead.deliveryStatus, deliveredAt, generatedAt);
   const campaign = portalCustomerCampaign(lead.campaign);
   const sourceLabel = portalCustomerSourceLabel(lead.sourceLabel);
-  const backHref = portalLeadListPath(listStatus);
+  const backHref = portalSurfacePath(basePath, portalLeadListPath(listStatus));
   const errorNote = portalCustomerErrorSummary(lead.errorSummary);
   const notes = [...filterPortalCustomerWarnings(lead.warnings), ...(errorNote ? [errorNote] : [])];
   const timeline = customerTimeline(lead);

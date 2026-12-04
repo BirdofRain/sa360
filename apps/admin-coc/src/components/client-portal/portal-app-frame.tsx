@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import Link from "next/link";
+
 import { portalLogoutAction } from "@/app/actions/portal-login";
 import { WarningBanner } from "@/components/dashboard/warning-banner";
 import type { PortalPreviewBannerCopy } from "@/lib/client-portal/portal-display";
@@ -12,11 +14,15 @@ export function PortalAppFrame({
   displayName,
   showSignOut = false,
   previewCopy,
+  basePath,
+  teamPreview,
 }: {
   children: ReactNode;
   displayName?: string;
   showSignOut?: boolean;
   previewCopy?: PortalPreviewBannerCopy | null;
+  basePath?: string;
+  teamPreview?: { clientName: string; exitHref: string } | null;
 }) {
   const brand = getClientPortalDisplayName();
   const accountLabel = displayName?.trim() || brand;
@@ -43,11 +49,30 @@ export function PortalAppFrame({
               </form>
             ) : null}
           </div>
-          <PortalNav />
+          <PortalNav basePath={basePath} />
         </div>
       </header>
 
       <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+        {teamPreview ? (
+          <div
+            className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between"
+            data-testid="team-portal-preview-banner"
+          >
+            <p>
+              <span className="font-semibold">Team preview · {teamPreview.clientName}</span>
+              <span className="mt-0.5 block text-xs text-amber-900 sm:mt-0 sm:ml-2 sm:inline">
+                Read-only. Ordering, downloads, and account changes stay off.
+              </span>
+            </p>
+            <Link
+              href={teamPreview.exitHref}
+              className="inline-flex min-h-10 items-center font-medium underline-offset-2 hover:underline"
+            >
+              Exit preview
+            </Link>
+          </div>
+        ) : null}
         {previewCopy?.warningTitle && previewCopy.warningDetail ? (
           <WarningBanner tone="err" title={previewCopy.warningTitle}>
             {previewCopy.warningDetail}

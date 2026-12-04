@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 
 import { CocDetailViewShell } from "@/components/CocDetailViewShell";
 import { Button } from "@/components/ui/button";
@@ -30,6 +31,7 @@ import {
   portalUnionDeliveredChargeExplanation,
 } from "@/lib/client-portal/portal-aged-order-options";
 import type { LeadOrder, LeadOrderStatus } from "@/lib/front-office/types";
+import { isSafeTeamWorkspaceId } from "@/lib/team-workspace/contract";
 import { FoStatusPill } from "../shared/fo-status-pill";
 
 const ADMIN_FORM_STATUSES: LeadOrderStatus[] = [
@@ -135,6 +137,16 @@ export function FoOrderDetailDrawer({
 
         <dl className="grid gap-2 sm:grid-cols-2" data-testid="fo-order-review-fields">
           <Detail label="Client" value={order.clientName} />
+          {isSafeTeamWorkspaceId(order.clientAccountId) ? (
+            <div className="sm:col-span-2">
+              <Link
+                href={`/team-workspace/${order.clientAccountId}`}
+                className="text-sm font-medium text-sky-800 underline"
+              >
+                Open client in Team Workspace
+              </Link>
+            </div>
+          ) : null}
           <Detail label="Order number" value={order.orderNumber} />
           <Detail label="Niche / lead type" value={order.productType ? `${order.niche} · ${order.productType}` : order.niche} />
           <Detail label="Quantity" value={order.volume.toLocaleString()} />

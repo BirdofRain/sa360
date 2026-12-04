@@ -16,6 +16,7 @@ import {
   portalPaymentConfirmationLabel,
   portalPaymentConfirmationTone,
 } from "@/lib/client-portal/portal-order-request";
+import { portalSurfacePath } from "@/lib/client-portal/portal-surface";
 
 import { PortalOrderIdentity } from "./portal-order-identity";
 import { PortalStatusPill } from "./portal-status-pill";
@@ -40,11 +41,13 @@ function OrderStatusCluster({ order }: { order: PortalOrderView }) {
 function OrderCard({
   order,
   displayName,
+  basePath,
 }: {
   order: PortalOrderView;
   displayName?: string | null;
+  basePath?: string;
 }) {
-  const href = `/portal/orders/${encodeURIComponent(order.id)}`;
+  const href = portalSurfacePath(basePath, `/portal/orders/${encodeURIComponent(order.id)}`);
   const date = formatPortalDate(order.createdAt);
   const campaignType = formatPortalDisplayValue(order.campaignType);
   const nicheLabel = formatPortalDisplayValue(order.nicheLabel);
@@ -104,10 +107,12 @@ export function PortalOrdersList({
   orders,
   displayName,
   placeOrderHref,
+  basePath,
 }: {
   orders: PortalOrderView[];
   displayName?: string | null;
   placeOrderHref?: string;
+  basePath?: string;
 }) {
   if (orders.length === 0) {
     return (
@@ -139,7 +144,7 @@ export function PortalOrdersList({
     <div className="space-y-3">
       <div className="space-y-3 md:hidden">
         {orders.map((order) => (
-          <OrderCard key={order.id} order={order} displayName={displayName} />
+          <OrderCard key={order.id} order={order} displayName={displayName} basePath={basePath} />
         ))}
       </div>
 
@@ -213,7 +218,7 @@ export function PortalOrdersList({
                     </td>
                     <td className="px-4 py-3 align-top">
                       <Link
-                        href={`/portal/orders/${encodeURIComponent(order.id)}`}
+                        href={portalSurfacePath(basePath, `/portal/orders/${encodeURIComponent(order.id)}`)}
                         className="inline-flex min-h-10 items-center text-sm font-medium text-slate-800 underline-offset-2 hover:underline"
                       >
                         View order

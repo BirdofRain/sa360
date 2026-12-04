@@ -3,6 +3,7 @@ import {
   type PortalLeadListFilters,
   type PortalLeadListStatus,
 } from "@/lib/client-portal/portal-lead-list-status";
+import { portalSurfacePath } from "@/lib/client-portal/portal-surface";
 import type { PortalLeadView } from "@/lib/client-portal/map-client-leads";
 
 import { PortalLeadsContinuation } from "./portal-leads-continuation";
@@ -18,11 +19,13 @@ export function PortalLeadsResults({
   filters,
   leads,
   nextCursor,
+  basePath,
 }: {
   statusFilter: PortalLeadListStatus;
   filters?: PortalLeadListFilters;
   leads: PortalLeadView[];
   nextCursor: string | null;
+  basePath?: string;
 }) {
   const continuation = portalLeadsContinuation({
     status: statusFilter,
@@ -34,10 +37,10 @@ export function PortalLeadsResults({
 
   return (
     <div className="space-y-3">
-      {showFinalEmpty ? <PortalLeadsList leads={[]} statusFilter={statusFilter} /> : null}
-      {leads.length > 0 ? <PortalLeadsList leads={leads} statusFilter={statusFilter} /> : null}
+      {showFinalEmpty ? <PortalLeadsList leads={[]} statusFilter={statusFilter} basePath={basePath} /> : null}
+      {leads.length > 0 ? <PortalLeadsList leads={leads} statusFilter={statusFilter} basePath={basePath} /> : null}
       {continuation ? (
-        <PortalLeadsContinuation href={continuation.href} label={continuation.label} />
+        <PortalLeadsContinuation href={portalSurfacePath(basePath, continuation.href)} label={continuation.label} />
       ) : null}
     </div>
   );

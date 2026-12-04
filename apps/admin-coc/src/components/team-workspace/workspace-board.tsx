@@ -65,7 +65,15 @@ export function TeamWorkspaceBoard({
             {view.recordedCount} of 6 steps have saved information. None of them activate delivery.
           </p>
         </div>
-        <ReportIssue clientAccountId={view.clientAccountId} receipts={view.receipts} />
+        <div className="flex flex-col items-start gap-2 sm:items-end">
+          <Link
+            href={`/team-workspace/${encodeURIComponent(view.clientAccountId)}/portal-preview`}
+            className="inline-flex min-h-10 items-center rounded-lg bg-slate-900 px-3 text-sm font-medium text-white"
+          >
+            Preview client portal
+          </Link>
+          <ReportIssue clientAccountId={view.clientAccountId} receipts={view.receipts} />
+        </div>
       </div>
       {view.banner ? (
         <WarningBanner tone={view.banner.tone === "warn" ? "warn" : "info"} title={view.banner.title}>

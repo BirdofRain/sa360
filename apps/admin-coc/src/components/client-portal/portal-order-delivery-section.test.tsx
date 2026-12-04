@@ -101,6 +101,22 @@ test("shows each released delivery with date, count, and download", () => {
   cleanup();
 });
 
+test("read-only preview keeps the released status and does not link a download", () => {
+  render(
+    <PortalOrderDeliverySection
+      order={portalOrderDetailFixture(portalOrderFulfillmentAvailable(25, 15, 10, "in_progress"))}
+      deliveries={[delivery()]}
+      allowDownload={false}
+    />
+  );
+  assert.ok(screen.getByText(PORTAL_ORDER_DELIVERY_READY_COPY));
+  assert.equal(screen.queryByRole("link", { name: "Download spreadsheet" }), null);
+  const button = screen.getByRole("button", { name: "Download spreadsheet" });
+  assert.equal(button.hasAttribute("disabled"), true);
+  assert.equal(button.getAttribute("href"), null);
+  cleanup();
+});
+
 test("does not invent unreleased package metadata on load error", () => {
   render(
     <PortalOrderDeliverySection

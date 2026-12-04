@@ -10,7 +10,13 @@ import {
 } from "@/lib/client-portal/portal-order-deliveries";
 import type { PortalOrderDetailView } from "@/lib/client-portal/map-client-orders";
 
-function DeliveryRow({ delivery }: { delivery: PortalOrderDelivery }) {
+function DeliveryRow({
+  delivery,
+  allowDownload,
+}: {
+  delivery: PortalOrderDelivery;
+  allowDownload: boolean;
+}) {
   const released = formatPortalDate(delivery.releasedAt);
   const countLabel = `${delivery.leadCount.toLocaleString()} ${delivery.leadCount === 1 ? "lead" : "leads"}`;
   return (
@@ -23,13 +29,22 @@ function DeliveryRow({ delivery }: { delivery: PortalOrderDelivery }) {
           {countLabel}
         </p>
       </div>
-      {delivery.downloadAvailable ? (
+      {delivery.downloadAvailable && allowDownload ? (
         <a
           href={delivery.downloadHref}
           className="inline-flex min-h-10 min-w-[44px] items-center justify-center rounded-md bg-slate-900 px-3 text-sm font-medium text-white hover:bg-slate-800"
         >
           Download spreadsheet
         </a>
+      ) : null}
+      {delivery.downloadAvailable && !allowDownload ? (
+        <button
+          type="button"
+          disabled
+          className="inline-flex min-h-10 min-w-[44px] cursor-not-allowed items-center justify-center rounded-md bg-slate-900 px-3 text-sm font-medium text-white opacity-60"
+        >
+          Download spreadsheet
+        </button>
       ) : null}
     </li>
   );
@@ -39,10 +54,12 @@ export function PortalOrderDeliverySection({
   order,
   deliveries = [],
   deliveriesError = null,
+  allowDownload = true,
 }: {
   order: PortalOrderDetailView;
   deliveries?: PortalOrderDelivery[];
   deliveriesError?: string | null;
+  allowDownload?: boolean;
 }) {
   const state = portalOrderDeliverySectionState({
     status: order.status,
@@ -75,7 +92,7 @@ export function PortalOrderDeliverySection({
             <p className="text-sm font-medium text-slate-900">{PORTAL_ORDER_DELIVERY_READY_COPY}</p>
             <ul>
               {deliveries.map((delivery) => (
-                <DeliveryRow key={delivery.id} delivery={delivery} />
+                <DeliveryRow key={delivery.id} delivery={delivery} allowDownload={allowDownload} />
               ))}
             </ul>
           </div>

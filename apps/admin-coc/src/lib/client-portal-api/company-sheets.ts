@@ -60,6 +60,44 @@ function isRecordedSheetUrl(value: unknown): value is string {
   return typeof value === "string" && value.startsWith("https://docs.google.com/spreadsheets/");
 }
 
+/** Same spreadsheet filter the customer order card uses. */
+export function parsePortalOrderSheetsEvidence(rows: unknown): PortalOrderSheetsEvidence[] {
+  const list = Array.isArray(rows) ? rows : [];
+  const evidence: PortalOrderSheetsEvidence[] = [];
+  for (const row of list) {
+    if (!row || typeof row !== "object") continue;
+    const record = row as Record<string, unknown>;
+    if (!isRecordedSheetUrl(record.spreadsheetUrl)) continue;
+    if (typeof record.exportPackageId !== "string" || typeof record.worksheetTitle !== "string") continue;
+    if (typeof record.status !== "string") continue;
+    const tabUrl = isRecordedSheetUrl(record.tabUrl) ? record.tabUrl : record.spreadsheetUrl;
+    const deliveryState = record.deliveryState;
+    evidence.push({
+      exportPackageId: record.exportPackageId,
+      spreadsheetUrl: record.spreadsheetUrl,
+      tabUrl,
+      worksheetId: typeof record.worksheetId === "number" ? record.worksheetId : undefined,
+      worksheetTitle: record.worksheetTitle,
+      status: record.status,
+      deliveryState:
+        deliveryState === "configured" ||
+        deliveryState === "queued" ||
+        deliveryState === "partial" ||
+        deliveryState === "uncertain" ||
+        deliveryState === "succeeded"
+          ? deliveryState
+          : record.status === "succeeded"
+            ? "succeeded"
+            : record.status === "uncertain"
+              ? "uncertain"
+              : record.status === "retryable"
+                ? "partial"
+                : "queued",
+    });
+  }
+  return evidence;
+}
+
 export async function fetchPortalOrderSheetsEvidence(
   session: PortalSessionPayload,
   orderId: string
@@ -78,40 +116,7 @@ export async function fetchPortalOrderSheetsEvidence(
     const text = await response.text();
     if (!response.ok) return { ok: false, error: "Spreadsheet status for this order is unavailable" };
     const parsed = JSON.parse(text) as { evidence?: unknown };
-    const rows = Array.isArray(parsed.evidence) ? parsed.evidence : [];
-    const evidence: PortalOrderSheetsEvidence[] = [];
-    for (const row of rows) {
-      if (!row || typeof row !== "object") continue;
-      const record = row as Record<string, unknown>;
-      if (!isRecordedSheetUrl(record.spreadsheetUrl)) continue;
-      if (typeof record.exportPackageId !== "string" || typeof record.worksheetTitle !== "string") continue;
-      if (typeof record.status !== "string") continue;
-      const tabUrl = isRecordedSheetUrl(record.tabUrl) ? record.tabUrl : record.spreadsheetUrl;
-      const deliveryState = record.deliveryState;
-      evidence.push({
-        exportPackageId: record.exportPackageId,
-        spreadsheetUrl: record.spreadsheetUrl,
-        tabUrl,
-        worksheetId: typeof record.worksheetId === "number" ? record.worksheetId : undefined,
-        worksheetTitle: record.worksheetTitle,
-        status: record.status,
-        deliveryState:
-          deliveryState === "configured" ||
-          deliveryState === "queued" ||
-          deliveryState === "partial" ||
-          deliveryState === "uncertain" ||
-          deliveryState === "succeeded"
-            ? deliveryState
-            : record.status === "succeeded"
-              ? "succeeded"
-              : record.status === "uncertain"
-                ? "uncertain"
-                : record.status === "retryable"
-                  ? "partial"
-                  : "queued",
-      });
-    }
-    return { ok: true, evidence };
+    return { ok: true, evidence: parsePortalOrderSheetsEvidence(parsed.evidence) };
   } catch {
     return { ok: false, error: "Spreadsheet status for this order is unavailable" };
   }

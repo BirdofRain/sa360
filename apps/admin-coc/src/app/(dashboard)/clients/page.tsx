@@ -1,10 +1,17 @@
 import { ClientCreateForm } from "@/components/clients/client-create-form";
-import { ClientsList } from "@/components/clients/clients-list";
+import { ClientDirectory } from "@/components/clients/client-directory";
 import { WarningBanner } from "@/components/dashboard/warning-banner";
 import { Badge } from "@/components/ui/badge";
 import { fetchAdminClients, isAdminApiConfigured } from "@/lib/admin-api/server";
+import { parseClientDirectorySearchParams } from "@/lib/clients/client-directory-search";
 
-export default async function ClientsPage() {
+export default async function ClientsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = await searchParams;
+  const directoryQuery = parseClientDirectorySearchParams(params);
   const configured = isAdminApiConfigured();
   const { data, error } = configured
     ? await fetchAdminClients()
@@ -41,7 +48,12 @@ export default async function ClientsPage() {
         </WarningBanner>
       ) : null}
 
-      <ClientsList items={items} />
+      <ClientDirectory
+        items={items}
+        loadError={configured ? error : "The admin API is not configured."}
+        initialQuery={directoryQuery.q}
+        initialPage={directoryQuery.page}
+      />
 
       <div>
         <h2 className="mb-2 text-sm font-semibold text-slate-800">New client</h2>

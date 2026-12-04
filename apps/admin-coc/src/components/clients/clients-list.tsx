@@ -22,9 +22,15 @@ import type { ClientAccountListItem } from "@/lib/clients/types";
 
 export function ClientsList({ items: initialItems }: { items: ClientAccountListItem[] }) {
   const router = useRouter();
+  const incomingKey = initialItems.map((item) => `${item.clientAccountId}\t${item.updatedAt}`).join("\n");
   const [items, setItems] = useState(initialItems);
+  const [seenKey, setSeenKey] = useState(incomingKey);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
+  if (seenKey !== incomingKey) {
+    setSeenKey(incomingKey);
+    setItems(initialItems);
+  }
 
   function removeClient(row: ClientAccountListItem) {
     if (
@@ -61,7 +67,7 @@ export function ClientsList({ items: initialItems }: { items: ClientAccountListI
           {error}
         </p>
       ) : null}
-      <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+      <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
         <Table>
           <TableHeader>
             <TableRow>
@@ -90,8 +96,9 @@ export function ClientsList({ items: initialItems }: { items: ClientAccountListI
                   <Badge variant="outline">{formatClientAccountStatusLabel(row.status)}</Badge>
                 </TableCell>
                 <TableCell>{row.portalEnabled ? "Enabled" : "Off"}</TableCell>
-                <TableCell className="font-mono text-xs">
-                  {row.destinationSubaccountIdGhl ?? "—"}
+                <TableCell className="text-xs">
+                  {row.ghlLocationName ? <div className="text-slate-700">{row.ghlLocationName}</div> : null}
+                  <div className="font-mono">{row.destinationSubaccountIdGhl ?? "—"}</div>
                 </TableCell>
                 <TableCell className="text-xs text-slate-600">
                   {row.primaryNicheKeys.join(", ") || "—"}

@@ -49,6 +49,8 @@ export type ClientAccountListItem = {
   primaryProductTypes: string[];
   hasGhlDestination: boolean;
   destinationSubaccountIdGhl: string | null;
+  /** Stored GHL location name from the client list read. Older payloads omit it. */
+  ghlLocationName?: string | null;
   updatedAt: string;
 };
 

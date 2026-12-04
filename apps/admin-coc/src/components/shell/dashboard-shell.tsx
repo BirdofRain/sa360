@@ -6,6 +6,7 @@ import { AdminCocAccessProvider } from "@/components/auth/admin-coc-access";
 import { AdminSessionFooter } from "@/components/auth/admin-session-footer";
 import { SupportTicketLauncher } from "@/components/support/SupportTicketLauncher";
 import { DashboardHeader } from "@/components/shell/dashboard-header";
+import { clientSearchModeForNavigation } from "@/lib/clients/client-directory-search";
 import { SidebarNav } from "@/components/shell/sidebar-nav";
 import {
   ADMIN_COC_ROLE_OBSERVER,
@@ -77,7 +78,11 @@ export function DashboardShell({
         </div>
       </details>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <DashboardHeader title={title} subtitle={description} />
+        <DashboardHeader
+          title={title}
+          subtitle={description}
+          clientSearch={clientSearchModeForNavigation(navigation)}
+        />
         <main className="flex-1 overflow-auto p-3 sm:p-6">{children}</main>
       </div>
       {readOnly || workspaceOnly ? null : <SupportTicketLauncher />}

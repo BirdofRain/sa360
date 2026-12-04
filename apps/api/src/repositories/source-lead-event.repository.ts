@@ -202,13 +202,21 @@ export async function findSourceLeadEventByCanonicalIdentity(
  * Serialize concurrent claims for the same canonical identity with a transaction
  * advisory lock, then find-or-create. Does not add a unique index.
  *
+ * `reuseExisting` decides whether a found row may stand in for this request.
+ * It defaults to accepting any match, which is what the Meta lane needs. A lane
+ * whose identity is a content hash rather than a provider id can refuse a match
+ * it is no longer entitled to reuse, and a fresh row is inserted instead.
+ *
  * Remaining race: two requests can still overlap after this transaction commits and
  * before canonical processing finishes (Graph / routing). Callers must re-check
  * processed state before duplicating expensive work.
  */
 export async function claimSourceLeadEventByCanonicalIdentity(
   data: Prisma.SourceLeadEventCreateInput,
-  db: PrismaClient = prisma
+  db: PrismaClient = prisma,
+  reuseExisting: (
+    existing: Awaited<ReturnType<typeof createSourceLeadEvent>>
+  ) => boolean = () => true
 ): Promise<{ event: Awaited<ReturnType<typeof createSourceLeadEvent>>; created: boolean }> {
   const sourceLeadId =
     typeof data.sourceLeadId === "string" ? data.sourceLeadId.trim() : "";
@@ -227,7 +235,7 @@ export async function claimSourceLeadEventByCanonicalIdentity(
       sourceLeadId,
       tx
     );
-    if (existing) {
+    if (existing && reuseExisting(existing)) {
       return { event: existing, created: false };
     }
     const created = await tx.sourceLeadEvent.create({ data });

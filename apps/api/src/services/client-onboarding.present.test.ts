@@ -6,6 +6,7 @@ import { presentPortalClientContext } from "./client-portal-tenant.service.js";
 import {
   hasOutstandingPortalInvite,
   presentClientAccountDetail,
+  presentClientAccountListItem,
   presentClientGhlDestination,
 } from "./client-onboarding.present.js";
 
@@ -36,6 +37,56 @@ function account(overrides: Partial<AccountWithDestination> = {}): AccountWithDe
     ...overrides,
   };
 }
+
+test("client list item exposes the stored GHL location name and no portal secrets", () => {
+  const plain = presentClientAccountListItem(account());
+  assert.equal(plain.ghlLocationName, null);
+  assert.equal(plain.destinationSubaccountIdGhl, null);
+  assert.equal("notes" in plain, false);
+  assert.equal("portalLoginEmail" in plain, false);
+
+  const linked = presentClientAccountListItem(
+    account({
+      notes: "secret-note",
+      portalLoginEmail: "secret@example.com",
+      portalPasswordHash: "scrypt$should-never-appear",
+      ghlDestination: {
+        id: "dest_list",
+        clientAccountId: "acct_a",
+        destinationSubaccountIdGhl: "loc_lozada_77",
+        locationName: "  Lozada Agency  ",
+        ghlConnectionStatus: null,
+        snapshotInstalled: false,
+        requiredFieldsInstalled: false,
+        defaultAssignedUserIdGhl: null,
+        destinationWorkflowIdGhl: null,
+        destinationPipelineIdGhl: null,
+        destinationPipelineStageIdGhl: null,
+        pipelineStageContactingIdGhl: null,
+        pipelineStageAppointmentSetIdGhl: null,
+        pipelineStageShowedIdGhl: null,
+        pipelineStageSoldIdGhl: null,
+        pipelineStageDeadIdGhl: null,
+        opportunityCreationEnabled: true,
+        backupSheetEnabled: false,
+        backupSheetId: null,
+        deliveryMode: "shadow",
+        deliveryEnabled: false,
+        clientCutoverApproved: false,
+        internalApprovalStatus: "not_reviewed",
+        workflowTriggerMode: "tag_trigger",
+        sourceAttributeFieldMapJson: {},
+        sourceEnrichmentPolicyJson: {},
+        sourceFieldAliasOverridesJson: {},
+        updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+      } as ClientGhlDestination,
+    })
+  );
+  assert.equal(linked.ghlLocationName, "Lozada Agency");
+  assert.equal(linked.destinationSubaccountIdGhl, "loc_lozada_77");
+  assert.equal(JSON.stringify(linked).includes("secret"), false);
+  assert.equal(JSON.stringify(linked).includes("scrypt"), false);
+});
 
 test("admin detail DTO exposes hasPortalPassword without the hash", () => {
   const unset = presentClientAccountDetail(account(), [], null);

@@ -24,6 +24,8 @@ import { adminDeliveryPlanRoutes } from "./routes/admin-delivery-plan.js";
 import { adminDeliveryReadinessRoutes } from "./routes/admin-delivery-readiness.js";
 import { adminClientsRoutes } from "./routes/admin-clients.js";
 import { adminSourceFunnelRoutes } from "./routes/admin-source-funnels.js";
+import { adminSourceFunnelSettingsRoutes } from "./routes/admin-source-funnel-settings.js";
+import { publicFunnelOperatorSettingsRoutes } from "./routes/public-funnel-operator-settings.js";
 import { adminClientCampaignInventoryRoutes } from "./routes/admin-client-campaign-inventory.js";
 import { adminFacebookCaptureRoutes } from "./routes/admin-facebook-capture.js";
 import { adminFacebookAssociationCorrectionPreviewRoutes } from "./routes/admin-facebook-association-correction-preview.js";
@@ -155,6 +157,8 @@ export async function buildApp() {
   await app.register(adminDeliveryReadinessRoutes, { prefix: "/admin/v1" });
   await app.register(adminClientsRoutes, { prefix: "/admin/v1" });
   await app.register(adminSourceFunnelRoutes, { prefix: "/admin/v1" });
+  await app.register(adminSourceFunnelSettingsRoutes, { prefix: "/admin/v1" });
+  await app.register(publicFunnelOperatorSettingsRoutes, { prefix: "/public/v1" });
   await app.register(adminClientCampaignInventoryRoutes, { prefix: "/admin/v1" });
   await app.register(adminFacebookCaptureRoutes, { prefix: "/admin/v1" });
   await app.register(adminFacebookSourceResolutionRoutes, { prefix: "/admin/v1" });

@@ -2,6 +2,10 @@ import "server-only";
 
 import { adminFetchJson, adminRequestJson } from "@/lib/admin-api/server";
 import { formatAdminApiError } from "@/lib/admin-api/admin-api-error";
+import type {
+  SourceFunnelSchedulingMutationResponse,
+  SourceFunnelSchedulingSettingsResponse,
+} from "@/lib/clients/source-funnel-scheduling";
 import {
   LEADCAPTURE_SOURCES_OWNED_ELSEWHERE,
   parseSourceFunnelConflict,
@@ -84,6 +88,62 @@ export async function postAdminSourceFunnelLeadType(
     "POST",
     `/admin/v1/source-funnels/${encodeURIComponent(sourceFunnelId)}/lead-type`,
     { leadTypeKey }
+  );
+  if (res.ok) return res.data;
+  return { ok: false, error: formatAdminApiError(res) };
+}
+
+export async function fetchAdminSourceFunnelOperatorSettings(sourceFunnelId: string): Promise<{
+  data: SourceFunnelSchedulingSettingsResponse | null;
+  error: string | null;
+  status: number;
+}> {
+  const res = await adminFetchJson<SourceFunnelSchedulingSettingsResponse>(
+    `/admin/v1/source-funnels/${encodeURIComponent(sourceFunnelId)}/operator-settings`
+  );
+  if (!res.ok) return { data: null, error: formatAdminApiError(res), status: res.status };
+  return { data: res.data, error: null, status: 200 };
+}
+
+export async function putAdminSourceFunnelOperatorSettings(
+  sourceFunnelId: string,
+  body: {
+    expectedRevision: number;
+    schedulingUrl: string | null;
+    ctaEnabled: boolean;
+    ctaLabel: string | null;
+  }
+): Promise<SourceFunnelSchedulingMutationResponse | { ok: false; error: string }> {
+  const res = await adminRequestJson<SourceFunnelSchedulingMutationResponse>(
+    "PUT",
+    `/admin/v1/source-funnels/${encodeURIComponent(sourceFunnelId)}/operator-settings`,
+    body
+  );
+  if (res.ok) return res.data;
+  return { ok: false, error: formatAdminApiError(res) };
+}
+
+export async function postAdminSourceFunnelOperatorSettingsPublish(
+  sourceFunnelId: string,
+  expectedRevision: number
+): Promise<SourceFunnelSchedulingMutationResponse | { ok: false; error: string }> {
+  const res = await adminRequestJson<SourceFunnelSchedulingMutationResponse>(
+    "POST",
+    `/admin/v1/source-funnels/${encodeURIComponent(sourceFunnelId)}/operator-settings/publish`,
+    { expectedRevision }
+  );
+  if (res.ok) return res.data;
+  return { ok: false, error: formatAdminApiError(res) };
+}
+
+export async function postAdminSourceFunnelOperatorSettingsRollback(
+  sourceFunnelId: string,
+  expectedRevision: number
+): Promise<SourceFunnelSchedulingMutationResponse | { ok: false; error: string }> {
+  const res = await adminRequestJson<SourceFunnelSchedulingMutationResponse>(
+    "POST",
+    `/admin/v1/source-funnels/${encodeURIComponent(sourceFunnelId)}/operator-settings/rollback`,
+    { expectedRevision }
   );
   if (res.ok) return res.data;
   return { ok: false, error: formatAdminApiError(res) };

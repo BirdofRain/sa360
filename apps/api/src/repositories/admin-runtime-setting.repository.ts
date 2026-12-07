@@ -226,3 +226,79 @@ export async function listRuntimeSettings(
     throw err;
   }
 }
+
+function readStoredGeneration(value: unknown): number | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const generation = (value as { generation?: unknown }).generation;
+  if (typeof generation !== "number" || !Number.isInteger(generation) || generation < 1) return null;
+  return generation;
+}
+
+function prismaErrorCode(err: unknown): string {
+  return err && typeof err === "object" && "code" in err ? String((err as { code: string }).code) : "";
+}
+
+/**
+ * Create or replace one JSON document when its `generation` still matches.
+ * `expectedGeneration` 0 creates the row. A mismatch returns "conflict"
+ * without writing. This is not a runtime mode switch.
+ */
+export async function replaceRuntimeSettingIfGeneration(
+  data: RuntimeSettingWriteData,
+  expectedGeneration: number
+): Promise<AdminRuntimeSetting | "conflict" | "unavailable"> {
+  if (testStore) {
+    const existing = testStore.find(data);
+    if (expectedGeneration === 0) {
+      if (existing) return "conflict";
+      return testStore.upsert(data);
+    }
+    if (!existing || readStoredGeneration(existing.value) !== expectedGeneration) return "conflict";
+    return testStore.upsert(data);
+  }
+
+  try {
+    const existing = await prisma.adminRuntimeSetting.findFirst({
+      where: whereFromLocator(data),
+    });
+    if (expectedGeneration === 0) {
+      if (existing) return "conflict";
+      return await prisma.adminRuntimeSetting.create({
+        data: {
+          key: data.key,
+          value: data.value,
+          scope: data.scope,
+          environment: data.environment,
+          clientAccountId: data.clientAccountId,
+          subaccountIdGhl: data.subaccountIdGhl,
+          description: data.description ?? null,
+          reason: data.reason ?? null,
+          isSensitive: data.isSensitive ?? false,
+          isEditable: data.isEditable ?? true,
+          updatedBy: data.updatedBy ?? null,
+        },
+      });
+    }
+    if (!existing || readStoredGeneration(existing.value) !== expectedGeneration) return "conflict";
+    const updated = await prisma.adminRuntimeSetting.updateMany({
+      where: {
+        id: existing.id,
+        value: { path: ["generation"], equals: expectedGeneration },
+      },
+      data: {
+        value: data.value,
+        description: data.description ?? undefined,
+        reason: data.reason ?? null,
+        updatedBy: data.updatedBy ?? null,
+      },
+    });
+    if (updated.count !== 1) return "conflict";
+    const row = await prisma.adminRuntimeSetting.findFirst({ where: { id: existing.id } });
+    return row ?? "conflict";
+  } catch (err) {
+    const code = prismaErrorCode(err);
+    if (code === "P2002") return "conflict";
+    if (code === "P2021") return "unavailable";
+    throw err;
+  }
+}

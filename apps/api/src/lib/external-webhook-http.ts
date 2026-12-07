@@ -88,9 +88,11 @@ export async function postPinnedHttps(
   return new Promise((resolve) => {
     let connected = false;
     let settled = false;
+    let hardTimeout: NodeJS.Timeout | null = null;
     const finish = (result: PinnedHttpsResult) => {
       if (settled) return;
       settled = true;
+      if (hardTimeout) clearTimeout(hardTimeout);
       resolve(result);
     };
     const req = request(options, (res) => {
@@ -127,6 +129,15 @@ export async function postPinnedHttps(
         refusedRedirect: false,
       });
     });
+    hardTimeout = setTimeout(() => {
+      req.destroy();
+      finish({
+        httpStatus: null,
+        timedOut: true,
+        requestLeftSa360: connected,
+        refusedRedirect: false,
+      });
+    }, input.timeoutMs);
     req.write(input.body);
     req.end();
   });

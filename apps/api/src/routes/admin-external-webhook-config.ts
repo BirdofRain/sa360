@@ -5,6 +5,7 @@
  * PUT  /admin/v1/clients/:clientAccountId/external-webhook
  * PUT  /admin/v1/clients/:clientAccountId/external-webhook/activation
  * POST /admin/v1/clients/:clientAccountId/external-webhook/preflight
+ * POST /admin/v1/clients/:clientAccountId/external-webhook/test-payload
  *
  * Admin key only. A portal key, portal assertion, workspace key, or
  * SA360_OBSERVER role header is rejected before that key is accepted.
@@ -34,6 +35,11 @@ import {
   type ExternalWebhookConfigFailure,
   type ExternalWebhookSaveResult,
 } from "../services/external-webhook/external-webhook-config.js";
+import {
+  sendExternalWebhookTestPayload,
+  type ExternalWebhookTestPayloadFailure,
+  type ExternalWebhookTestPost,
+} from "../services/external-webhook/external-webhook-test-payload.js";
 
 const CLIENT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const OBSERVER_ROLE_HEADER = "x-sa360-admin-role";
@@ -69,9 +75,19 @@ const preflightBody = z
   })
   .strict();
 
+const testPayloadBody = z
+  .object({
+    requestId: z.string().uuid(),
+    expectedRevision: z.number().int().positive(),
+    approved: z.literal(true),
+  })
+  .strict();
+
 export type ExternalWebhookConfigRouteOptions = {
   db?: PrismaClient;
   resolve?: ExternalWebhookResolver;
+  env?: NodeJS.ProcessEnv;
+  testPost?: ExternalWebhookTestPost;
 };
 
 export const adminExternalWebhookConfigRoutes: FastifyPluginAsync<
@@ -79,12 +95,13 @@ export const adminExternalWebhookConfigRoutes: FastifyPluginAsync<
 > = async (app, opts) => {
   const db = opts.db ?? prisma;
   const resolve = opts.resolve ?? nodeExternalWebhookResolver;
+  const env = opts.env ?? process.env;
 
   app.get("/clients/:clientAccountId/external-webhook", async (request, reply) => {
     if (!(await authorize(request, reply))) return;
     const clientAccountId = pathClient(request);
     if (!clientAccountId) return reply.status(404).send({ ok: false, error: "client_not_found" });
-    const read = await readExternalWebhookDestination(db, clientAccountId);
+    const read = await readExternalWebhookDestination(db, clientAccountId, env);
     if (!read.ok) return sendFailure(reply, read);
     return reply.send(read);
   });
@@ -117,9 +134,24 @@ export const adminExternalWebhookConfigRoutes: FastifyPluginAsync<
     if (!clientAccountId) return reply.status(404).send({ ok: false, error: "client_not_found" });
     const parsed = preflightBody.safeParse(request.body ?? {});
     if (!parsed.success) return reply.status(400).send({ ok: false, error: "invalid_body" });
-    const report = await preflightExternalWebhookDestination(db, { clientAccountId, ...parsed.data }, resolve);
+    const report = await preflightExternalWebhookDestination(db, { clientAccountId, ...parsed.data }, resolve, env);
     if (!report.ok) return sendFailure(reply, report);
     return reply.send(report);
+  });
+
+  app.post("/clients/:clientAccountId/external-webhook/test-payload", async (request, reply) => {
+    if (!(await authorize(request, reply))) return;
+    const clientAccountId = pathClient(request);
+    if (!clientAccountId) return reply.status(404).send({ ok: false, error: "client_not_found" });
+    const parsed = testPayloadBody.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.status(400).send({ ok: false, error: "invalid_body" });
+    const result = await sendExternalWebhookTestPayload(
+      db,
+      { clientAccountId, ...parsed.data },
+      { env, resolve, ...(opts.testPost ? { post: opts.testPost } : {}) }
+    );
+    if (!result.ok) return sendTestFailure(reply, result);
+    return reply.send(result);
   });
 };
 
@@ -169,6 +201,15 @@ function pathClient(request: FastifyRequest): string | null {
 }
 
 function sendFailure(reply: FastifyReply, result: ExternalWebhookConfigFailure) {
+  return reply.status(result.statusCode).send({
+    ok: false,
+    error: result.error,
+    replayed: false,
+    ...(result.code ? { code: result.code } : {}),
+  });
+}
+
+function sendTestFailure(reply: FastifyReply, result: ExternalWebhookTestPayloadFailure) {
   return reply.status(result.statusCode).send({
     ok: false,
     error: result.error,

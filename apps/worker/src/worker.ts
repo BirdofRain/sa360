@@ -39,6 +39,7 @@ import { syncExternalWebhookDeliveryScheduleOnWorkerStart } from "./lib/external
 import { syncExternalWebhookNoticeScheduleOnWorkerStart } from "./lib/external-webhook-notice-schedule.js";
 import { syncGhlLeadNoticeScheduleOnWorkerStart } from "./lib/ghl-lead-notice-schedule.js";
 import { syncDeliveryHealthMonitorScheduleOnWorkerStart } from "./lib/delivery-health-monitor-schedule.js";
+import { getOpsRecorder, noopOpsRecorder, type OpsRecorder } from "./lib/ops-instrumentation.js";
 
 dotenv.config();
 
@@ -335,7 +336,24 @@ void syncDeliveryHealthMonitorScheduleOnWorkerStart().catch((err) => {
   });
 });
 
+let opsRecorder: OpsRecorder = noopOpsRecorder();
+void getOpsRecorder()
+  .then((recorder) => {
+    opsRecorder = recorder;
+    if (!recorder.enabled) return;
+    companySheetsDispatchWorker.on("stalled", () => recorder.jobStalled("company_sheets"));
+    ghlAssociationDispatchWorker.on("stalled", () => recorder.jobStalled("ghl_association"));
+    recorder.startHeartbeat();
+    logger.info("ops_instrumentation.started");
+  })
+  .catch((err) => {
+    logger.error("ops_instrumentation.start_failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  });
+
 async function shutdown(signal: string) {
+  opsRecorder.stopHeartbeat();
   stopRuntimeDiagnostics();
   logger.info("Worker shutting down", { signal });
   await metaWorker.close();

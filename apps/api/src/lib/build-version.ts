@@ -1,3 +1,5 @@
+import { BUILD_COMMIT_ENV_KEYS } from "@sa360/shared";
+
 /** Safe build/deploy identity for health checks (no secrets). */
 export type BuildVersionInfo = {
   commitSha: string | null;
@@ -6,14 +8,7 @@ export type BuildVersionInfo = {
   source: string | null;
 };
 
-const CANDIDATE_ENV_KEYS = [
-  "SA360_BUILD_COMMIT_SHA",
-  "COMMIT_HASH",
-  "COMMIT_SHA",
-  "GIT_COMMIT",
-  "SOURCE_VERSION",
-  "DO_APP_COMMIT_HASH",
-] as const;
+const CANDIDATE_ENV_KEYS = BUILD_COMMIT_ENV_KEYS;
 
 function firstEnv(keys: readonly string[]): { value: string; source: string } | null {
   for (const key of keys) {

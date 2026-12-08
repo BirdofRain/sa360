@@ -57,6 +57,7 @@ export const DIAGNOSTICS_ROUTE_ALLOWLIST: readonly DiagnosticsRouteGrant[] = Obj
   { id: "summary", method: "GET", pattern: "/admin/v1/delivery-diagnostics/summary" },
   { id: "ghl_runs", method: "GET", pattern: "/admin/v1/delivery-diagnostics/ghl-runs" },
   { id: "ghl_run_detail", method: "GET", pattern: "/admin/v1/delivery-diagnostics/ghl-runs/:runId" },
+  { id: "operational_health_snapshot", method: "GET", pattern: "/admin/v1/operational-health/snapshot" },
 ]);
 
 export type DiagnosticsPrincipal =

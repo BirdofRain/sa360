@@ -102,6 +102,7 @@ test("the route allowlist is exact, GET-only, and names no wildcard", () => {
       "GET /admin/v1/delivery-diagnostics/ghl-runs",
       "GET /admin/v1/delivery-diagnostics/ghl-runs/:runId",
       "GET /admin/v1/delivery-diagnostics/summary",
+      "GET /admin/v1/operational-health/snapshot",
     ]
   );
   for (const grant of DIAGNOSTICS_ROUTE_ALLOWLIST) {

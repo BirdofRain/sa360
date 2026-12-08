@@ -27,6 +27,7 @@ separate secret with a separate header and a route allowlist. It is never an adm
 | `GET /admin/v1/delivery-diagnostics/summary` | `window=24h` only |
 | `GET /admin/v1/delivery-diagnostics/ghl-runs` | `window=24h` only, `limit` at most 25 |
 | `GET /admin/v1/delivery-diagnostics/ghl-runs/:runId` | Response is an allowlist projection (below) |
+| `GET /admin/v1/operational-health/snapshot` | Serves the cached sanitized snapshot only. No database work. See `o01-health-snapshot.md` |
 
 Every other route returns `403 diagnostics_route_not_permitted` when the scoped header is present.
 This is enforced twice: an application-level `onRequest` gate rejects the header on any route that

@@ -1,5 +1,9 @@
 import type { Job } from "bullmq";
-import { COMPANY_SHEETS_DISPATCH_HTTP_TIMEOUT_MS, COMPANY_SHEETS_DISPATCH_JOB } from "@sa360/shared";
+import {
+  COMPANY_SHEETS_DISPATCH_HTTP_TIMEOUT_MS,
+  COMPANY_SHEETS_DISPATCH_JOB,
+  extractDrainCounters,
+} from "@sa360/shared";
 
 import {
   CompanySheetsDrainTimeoutError,
@@ -8,6 +12,7 @@ import {
   type CompanySheetsDrainResponse,
 } from "../lib/company-sheets-drain-http.js";
 import { logger } from "../lib/logger.js";
+import { getOpsRecorder, type OpsRecorder } from "../lib/ops-instrumentation.js";
 
 function dispatchEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.SA360_COMPANY_GOOGLE_SHEETS_DISPATCH_ENABLED?.trim().toLowerCase() === "true";
@@ -16,6 +21,7 @@ function dispatchEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 export type CompanySheetsDispatchOptions = {
   timeoutMs?: number;
   postImpl?: (input: CompanySheetsDrainRequest) => Promise<CompanySheetsDrainResponse>;
+  ops?: OpsRecorder;
 };
 
 /**
@@ -30,13 +36,17 @@ export async function processCompanySheetsDispatchJob(
   if (job.name !== COMPANY_SHEETS_DISPATCH_JOB) {
     throw new Error(`unexpected_job_name:${job.name}`);
   }
+  const ops = options.ops ?? (await getOpsRecorder());
+  ops.drainStarted("company_sheets");
   if (!dispatchEnabled()) {
     logger.info("company_sheets_dispatch.skipped", { reason: "dispatch_disabled" });
+    ops.drainFinished("company_sheets", { outcome: "skipped_disabled", durationMs: null });
     return { ok: true, skipped: "dispatch_disabled" };
   }
   const adminKey = process.env.ADMIN_API_KEY?.trim();
   if (!adminKey) {
     logger.error("company_sheets_dispatch.skipped", { reason: "admin_key_missing" });
+    ops.drainFinished("company_sheets", { outcome: "skipped_credential_missing", durationMs: null });
     return { ok: true, skipped: "admin_key_missing" };
   }
   const apiBase = process.env.SA360_API_INTERNAL_URL?.trim() || "http://127.0.0.1:3001";
@@ -65,6 +75,7 @@ export async function processCompanySheetsDispatchJob(
       outcome: timedOut ? "timeout" : "network_error",
       timeoutMs,
     });
+    ops.drainFinished("company_sheets", { outcome: timedOut ? "timeout" : "network_error", durationMs });
     if (timedOut) throw new CompanySheetsDrainTimeoutError();
     throw err;
   }
@@ -76,6 +87,7 @@ export async function processCompanySheetsDispatchJob(
       outcome: "http_error",
       statusCode: res.status,
     });
+    ops.drainFinished("company_sheets", { outcome: "http_error", durationMs, httpStatus: res.status });
     throw new Error("company_sheets_dispatch_http_error");
   }
   if (res.body) {
@@ -88,6 +100,7 @@ export async function processCompanySheetsDispatchJob(
         outcome: "malformed_response",
         statusCode: res.status,
       });
+      ops.drainFinished("company_sheets", { outcome: "malformed_response", durationMs, httpStatus: res.status });
       throw new Error("company_sheets_dispatch_malformed_response");
     }
   }
@@ -96,6 +109,12 @@ export async function processCompanySheetsDispatchJob(
     durationMs,
     outcome: "ok",
     statusCode: res.status,
+  });
+  ops.drainFinished("company_sheets", {
+    outcome: "ok",
+    durationMs,
+    httpStatus: res.status,
+    counters: extractDrainCounters(res.body),
   });
   return { ok: true };
 }

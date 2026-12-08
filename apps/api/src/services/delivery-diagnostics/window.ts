@@ -7,7 +7,9 @@ import { z } from "zod";
 
 const HOUR_MS = 60 * 60 * 1000;
 
+/** "1h" is internal to the operational snapshot. The HTTP query schemas still accept 24h and 7d only. */
 export const DIAGNOSTIC_WINDOWS = {
+  "1h": HOUR_MS,
   "24h": 24 * HOUR_MS,
   "7d": 7 * 24 * HOUR_MS,
 } as const;

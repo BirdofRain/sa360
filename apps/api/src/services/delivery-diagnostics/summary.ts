@@ -69,6 +69,15 @@ function failure(err: unknown): { available: false; error: string } {
   return { available: false, error: sanitizeCode(err instanceof Error ? err.message : null) ?? "section_failed" };
 }
 
+export type SummarySectionName = "intake" | "sheets" | "ghl" | "infrastructure";
+
+export type SummaryOptions = {
+  /** Sections to load. Default is all four. A skipped section reports `section_not_requested`. */
+  sections?: readonly SummarySectionName[];
+  /** "window" keeps the intake last-activity lookback inside the requested window. Default is 7 days. */
+  intakeActivityLookback?: "last_7_days" | "window";
+};
+
 export function buildAttention(input: {
   intake: DeliveryDiagnosticsSummary["intake"];
   sheets: DeliveryDiagnosticsSummary["sheets"];
@@ -132,8 +141,11 @@ export function buildAttention(input: {
 
 export async function loadDeliveryDiagnosticsSummary(
   deps: SummaryDeps,
-  query: { window: DiagnosticWindowKey; clientAccountId?: string; campaignId?: string }
+  query: { window: DiagnosticWindowKey; clientAccountId?: string; campaignId?: string },
+  options: SummaryOptions = {}
 ): Promise<DeliveryDiagnosticsSummary> {
+  const wanted = new Set<SummarySectionName>(options.sections ?? ["intake", "sheets", "ghl", "infrastructure"]);
+  const notRequested = { available: false as const, error: "section_not_requested" };
   const env = deps.env ?? process.env;
   const now = deps.now ?? new Date();
   const window = resolveDiagnosticWindow(query.window, now);
@@ -159,10 +171,14 @@ export async function loadDeliveryDiagnosticsSummary(
     }
   };
 
-  const intake = await guarded(() =>
-    withReadOnlyDb(deps.db, (tx) => loadIntakeHealth(tx, { window, clientAccountId, campaignId }))
-  );
-  const sheetsBase = await guarded(() =>
+  const intake: DeliveryDiagnosticsSummary["intake"] = !wanted.has("intake")
+    ? notRequested
+    : await guarded(() =>
+        withReadOnlyDb(deps.db, (tx) =>
+          loadIntakeHealth(tx, { window, clientAccountId, campaignId, activityLookback: options.intakeActivityLookback })
+        )
+      );
+  const sheetsBase = !wanted.has("sheets") ? notRequested : await guarded(() =>
     withReadOnlyDb(deps.db, async (tx) => {
       const data = await loadSheetsHealth(tx, { window, now, clientAccountId, campaignId, campaignLeadIds });
       let monitorPreview: MonitorPreview | null = null;
@@ -190,19 +206,25 @@ export async function loadDeliveryDiagnosticsSummary(
   const sheets: DeliveryDiagnosticsSummary["sheets"] = sheetsBase.available
     ? { available: true, data: sheetsBase.data.sheets, monitorPreview: sheetsBase.data.monitorPreview }
     : sheetsBase;
-  const ghl = await guarded(() =>
-    withReadOnlyDb(deps.db, (tx) => loadGhlHealth(tx, { window, now, clientAccountId, campaignLeadIds }))
-  );
+  const ghl: DeliveryDiagnosticsSummary["ghl"] = !wanted.has("ghl")
+    ? notRequested
+    : await guarded(() =>
+        withReadOnlyDb(deps.db, (tx) => loadGhlHealth(tx, { window, now, clientAccountId, campaignLeadIds }))
+      );
   let infrastructure: DeliveryDiagnosticsSummary["infrastructure"];
-  try {
-    infrastructure = {
-      available: true,
-      data: await withReadOnlyDb(deps.db, (tx) =>
-        loadInfrastructureHealth(tx, { now, env, redis: deps.redis, readQueue: deps.readQueue })
-      ),
-    };
-  } catch (err) {
-    infrastructure = failure(err);
+  if (!wanted.has("infrastructure")) {
+    infrastructure = notRequested;
+  } else {
+    try {
+      infrastructure = {
+        available: true,
+        data: await withReadOnlyDb(deps.db, (tx) =>
+          loadInfrastructureHealth(tx, { now, env, redis: deps.redis, readQueue: deps.readQueue })
+        ),
+      };
+    } catch (err) {
+      infrastructure = failure(err);
+    }
   }
 
   return {

@@ -71,7 +71,10 @@ test("diagnostics sources never select stored payload bodies or consumer fields"
 test("database access goes through the read-only transaction and every route is GET", () => {
   const route = code(readFileSync(ROUTE, "utf8"));
   assert.match(route, /withReadOnlyDb/);
-  assert.match(route, /verifyAdminApiKey/);
+  assert.match(route, /authorizeDiagnosticsRequest/);
+  const auth = code(readFileSync(new URL("../../lib/diagnostics-auth.ts", import.meta.url), "utf8"));
+  assert.match(auth, /verifyAdminApiKey/);
+  assert.equal(/\bapp\.(post|put|patch|delete)\(/.test(route), false);
   assert.equal(/\bapp\.(get)\(/.test(route), true);
   const readOnly = readFileSync(new URL("read-only.ts", SERVICE_DIR), "utf8");
   assert.match(readOnly, /SET TRANSACTION READ ONLY/);

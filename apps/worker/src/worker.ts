@@ -8,6 +8,7 @@ import {
   EXTERNAL_WEBHOOK_NOTICE_QUEUE,
   GHL_LEAD_NOTICE_QUEUE,
   DELIVERY_HEALTH_MONITOR_QUEUE,
+  OPS_HEALTH_SNAPSHOT_QUEUE,
   CONSUMER_AGE_BIRTHDAY_SWEEP_QUEUE,
   FACETS_SUPPLY_REBUILD_QUEUE,
   FULFILLMENT_SHADOW_QUEUE,
@@ -30,6 +31,7 @@ import { processExternalWebhookDeliveryJob } from "./processors/external-webhook
 import { processExternalWebhookNoticeJob } from "./processors/external-webhook-notice.processor.js";
 import { processGhlLeadNoticeJob } from "./processors/ghl-lead-notice.processor.js";
 import { processDeliveryHealthMonitorJob } from "./processors/delivery-health-monitor.processor.js";
+import { processOpsHealthSnapshotJob } from "./processors/ops-health-snapshot.processor.js";
 import { logBulkImportWorkerStartupDiagnostics } from "./lib/bulk-import-worker-diagnostics.js";
 import { syncFacetsSupplyRebuildScheduleOnWorkerStart } from "./lib/facets-supply-rebuild-schedule.js";
 import { syncConsumerAgeBirthdaySweepScheduleOnWorkerStart } from "./lib/consumer-age-birthday-sweep-schedule.js";
@@ -39,6 +41,7 @@ import { syncExternalWebhookDeliveryScheduleOnWorkerStart } from "./lib/external
 import { syncExternalWebhookNoticeScheduleOnWorkerStart } from "./lib/external-webhook-notice-schedule.js";
 import { syncGhlLeadNoticeScheduleOnWorkerStart } from "./lib/ghl-lead-notice-schedule.js";
 import { syncDeliveryHealthMonitorScheduleOnWorkerStart } from "./lib/delivery-health-monitor-schedule.js";
+import { syncOpsHealthSnapshotScheduleOnWorkerStart } from "./lib/ops-health-snapshot-schedule.js";
 import { getOpsRecorder, noopOpsRecorder, type OpsRecorder } from "./lib/ops-instrumentation.js";
 
 dotenv.config();
@@ -163,6 +166,15 @@ const deliveryHealthMonitorWorker = new Worker(
   }
 );
 
+const opsHealthSnapshotWorker = new Worker(
+  OPS_HEALTH_SNAPSHOT_QUEUE,
+  (job) => processOpsHealthSnapshotJob(job),
+  {
+    connection: redis,
+    concurrency: 1,
+  }
+);
+
 const worker = metaWorker;
 
 worker.on("completed", (job) => {
@@ -261,6 +273,13 @@ deliveryHealthMonitorWorker.on("failed", (job, err) => {
   });
 });
 
+opsHealthSnapshotWorker.on("failed", (job, err) => {
+  logger.error("Ops health snapshot job failed", {
+    jobId: job?.id,
+    error: err.message,
+  });
+});
+
 worker.on("failed", (job, err) => {
   const job_id = String(job?.id ?? "unknown");
   const request_id = `worker:${job_id}`;
@@ -336,6 +355,12 @@ void syncDeliveryHealthMonitorScheduleOnWorkerStart().catch((err) => {
   });
 });
 
+void syncOpsHealthSnapshotScheduleOnWorkerStart().catch((err) => {
+  logger.error("Ops health snapshot schedule sync failed", {
+    error: err instanceof Error ? err.message : String(err),
+  });
+});
+
 let opsRecorder: OpsRecorder = noopOpsRecorder();
 void getOpsRecorder()
   .then((recorder) => {
@@ -368,6 +393,7 @@ async function shutdown(signal: string) {
   await externalWebhookNoticeWorker.close();
   await ghlLeadNoticeWorker.close();
   await deliveryHealthMonitorWorker.close();
+  await opsHealthSnapshotWorker.close();
   await flushLogger();
   process.exit(0);
 }

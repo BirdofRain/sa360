@@ -44,7 +44,7 @@ export type IntakeHealth = {
     campaignFilterApplies: false;
   };
   lastActivityBySource: Array<{ sourceProvider: string; sourceSystem: string; lastReceivedAt: string }>;
-  lastActivityScope: "last_7_days";
+  lastActivityScope: "last_7_days" | "window";
   campaignFilter: { applied: boolean; sourceCampaignId: string | null };
 };
 
@@ -59,7 +59,13 @@ function httpClass(status: number | null): string {
 
 export async function loadIntakeHealth(
   db: DiagnosticsDb,
-  input: { window: DiagnosticWindow; clientAccountId: string | null; campaignId: string | null }
+  input: {
+    window: DiagnosticWindow;
+    clientAccountId: string | null;
+    campaignId: string | null;
+    /** "window" limits the last-activity lookback to the window itself. Default is the 7 day lookback. */
+    activityLookback?: "last_7_days" | "window";
+  }
 ): Promise<IntakeHealth> {
   const { window } = input;
   const eventWhere: Prisma.SourceLeadEventWhereInput = {
@@ -81,7 +87,9 @@ export async function loadIntakeHealth(
   });
   const cleanupMarkedExcluded = await db.sourceLeadEvent.count({ where: markedWhere });
 
-  const activityFrom = new Date(window.to.getTime() - MAX_DIAGNOSTIC_WINDOW_MS);
+  const activityLookback = input.activityLookback ?? "last_7_days";
+  const activityFrom =
+    activityLookback === "window" ? window.from : new Date(window.to.getTime() - MAX_DIAGNOSTIC_WINDOW_MS);
   const activity = await db.sourceLeadEvent.groupBy({
     by: ["sourceProvider", "sourceSystem"],
     where: {
@@ -189,7 +197,7 @@ export async function loadIntakeHealth(
           : []
       )
       .sort((a, b) => b.lastReceivedAt.localeCompare(a.lastReceivedAt)),
-    lastActivityScope: "last_7_days",
+    lastActivityScope: activityLookback,
     campaignFilter: { applied: input.campaignId != null, sourceCampaignId: input.campaignId },
   };
 }

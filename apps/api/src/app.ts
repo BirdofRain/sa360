@@ -38,6 +38,7 @@ import { adminExternalWebhookConfigRoutes } from "./routes/admin-external-webhoo
 import { adminExternalWebhookNoticeDispatchRoutes } from "./routes/admin-external-webhook-notice-dispatch.js";
 import { adminGhlLeadNoticeDispatchRoutes } from "./routes/admin-ghl-lead-notice-dispatch.js";
 import { adminDeliveryDiagnosticsRoutes } from "./routes/admin-delivery-diagnostics.js";
+import { adminOperationalHealthRoutes } from "./routes/admin-operational-health.js";
 import { registerDiagnosticsCredentialGate } from "./lib/diagnostics-auth.js";
 import { adminDeliveryHealthRoutes } from "./routes/admin-delivery-health.js";
 import { externalWebhookNoticeCallbackRoutes } from "./routes/external-webhook-notice-callbacks.js";
@@ -198,6 +199,7 @@ export async function buildApp() {
   // Delivery health scan. Both flags stay off, so this route does not query or send.
   await app.register(adminDeliveryHealthRoutes, { prefix: "/admin/v1" });
   await app.register(adminDeliveryDiagnosticsRoutes, { prefix: "/admin/v1" });
+  await app.register(adminOperationalHealthRoutes, { prefix: "/admin/v1" });
   await app.register(externalWebhookNoticeCallbackRoutes);
   // Public GHL OAuth callback: GET /integrations/oauth/callback (alias: /integrations/ghl/oauth/callback)
   await app.register(integrationsGhlRoutes, { prefix: "/integrations" });

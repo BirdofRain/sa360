@@ -25,3 +25,5 @@ export * from "./sms-canary-isolation.js";
 export * from "./ops-instrumentation.js";
 
 export * from "./ops-health-snapshot.js";
+export * from "./ops-heartbeat-contract.js";
+export * from "./ops-health-report.js";

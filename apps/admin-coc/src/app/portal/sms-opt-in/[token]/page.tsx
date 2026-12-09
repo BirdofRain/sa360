@@ -90,6 +90,8 @@ export default async function PublicSmsOptInPage({ params }: { params: Promise<{
 
 const LINK_CANNOT_SHOW =
   "This link cannot show whether consent was recorded. A used link stays used. An authorized operator can check the account.";
+const LEGAL_CONFIGURATION_MISSING =
+  "Enrollment is temporarily unavailable because Privacy Policy and Terms are not published.";
 
 async function confirmationResult(response: Response): Promise<SmsOptInSubmitResult> {
   const body = (await response.json().catch(() => null)) as {
@@ -121,7 +123,11 @@ async function loadPublicOptIn(token: string): Promise<PortalSmsOptInPreview> {
       cache: "no-store",
       referrerPolicy: "no-referrer",
     });
-    if (!response.ok) return unpublished(LINK_CANNOT_SHOW);
+    if (!response.ok) {
+      const errorBody = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (errorBody?.error === "legal_urls_missing") return unpublished(LEGAL_CONFIGURATION_MISSING, true);
+      return unpublished(LINK_CANNOT_SHOW);
+    }
     const body = (await response.json()) as {
       disclosure?: Partial<PortalSmsOptInPreview>;
       phoneMasked?: string;
@@ -153,7 +159,7 @@ async function loadPublicOptIn(token: string): Promise<PortalSmsOptInPreview> {
 }
 
 function confirmFailureMessage(error: string): string | null {
-  if (error === "legal_urls_missing") return "Privacy Policy and Terms are not published, so consent was not recorded.";
+  if (error === "legal_urls_missing") return LEGAL_CONFIGURATION_MISSING;
   if (error === "stop_suppressed") return "This number is stopped. Consent was not recorded and texts stay off.";
   if (error === "token_expired" || error === "token_invalid") return null;
   if (error === "consent_not_affirmed") return "Check the box to confirm. Nothing was submitted.";
@@ -162,14 +168,14 @@ function confirmFailureMessage(error: string): string | null {
   return null;
 }
 
-function unpublished(purpose: string): PortalSmsOptInPreview {
+function unpublished(purpose: string, statusKnown = false): PortalSmsOptInPreview {
   return {
     ...PORTAL_SMS_OPT_IN_PREVIEW,
     purpose,
     recordable: false,
     privacyPolicyUrl: null,
     termsUrl: null,
-    statusKnown: false,
+    statusKnown,
   };
 }
 

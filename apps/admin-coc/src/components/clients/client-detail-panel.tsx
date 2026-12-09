@@ -98,7 +98,6 @@ export function ClientDetailPanel({ initialClient }: { initialClient: ClientAcco
   const [ruleFormSuccess, setRuleFormSuccess] = useState<string | null>(null);
 
   const dest = client.ghlDestination;
-  const readiness = client.destinationReadiness;
 
   function reload(item: ClientAccountDetail, refreshPage = false) {
     setClient(item);
@@ -355,36 +354,6 @@ export function ClientDetailPanel({ initialClient }: { initialClient: ClientAcco
         pending={pending}
         onUpdated={(item) => reload(item, true)}
       />
-
-      {readiness ? (
-        <Section
-          title="Destination readiness"
-          description="Source-independent: can SA360 safely write a normalized lead to this GHL location?"
-        >
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="outline">{readiness.readinessStatus}</Badge>
-              <span className="text-xs text-muted-foreground">{readiness.recommendedNextAction}</span>
-            </div>
-            <ul className="grid gap-1 sm:grid-cols-2">
-              {readiness.checklist.map((item) => (
-                <li
-                  key={item.key}
-                  className="flex items-start gap-2 rounded-md border border-slate-100 px-2 py-1.5 text-xs"
-                >
-                  <span aria-hidden>{item.complete ? "✓" : "○"}</span>
-                  <span>
-                    <span className="font-medium">{item.label}</span>
-                    {item.detail ? (
-                      <span className="block text-muted-foreground">{item.detail}</span>
-                    ) : null}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </Section>
-      ) : null}
 
       <Section
         title="Campaign routing rules"

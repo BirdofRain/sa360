@@ -33,6 +33,28 @@ export type RecipientSnapshot = {
   recipientEmailVerifiedAt: string | null;
   enabled: boolean;
   revision: number;
+  sms: GhlLeadSmsSnapshot | null;
+};
+
+export type GhlLeadSmsSnapshot = {
+  event: "ghl_lead_received";
+  requiredConsentVersion: "ghl-lead-sms-v1";
+  recipientPhoneMasked: string | null;
+  phoneOnFile: boolean;
+  phoneVerified: boolean;
+  phoneVerifiedAt: string | null;
+  consentStatus: "not_recorded" | "recorded" | "blocked_by_prior_consent";
+  consentVersion: string | null;
+  consentRecordedAt: string | null;
+  smsEnabled: boolean;
+  smsEnabledAt: string | null;
+  suppression: "clear" | "suppressed" | "unknown";
+  suppressedAt: string | null;
+  handsetProven: boolean;
+  handsetProvenAt: string | null;
+  linkOutstanding: boolean;
+  ready: boolean;
+  blockers: string[];
 };
 
 export function normalizeNotificationRecipient(value: string): string | null {
@@ -184,6 +206,7 @@ export function parseRecipientSnapshot(value: unknown, clientAccountId: string):
   if (row.recipientVerified && (!recipientEmail || !verifiedAt)) return null;
   if (!row.recipientVerified && row.enabled) return null;
   if ((recipientEmail || row.recipientVerified || row.enabled) && revision < 1) return null;
+  const sms = parseGhlLeadSmsSnapshot(row.sms);
   return {
     clientAccountId,
     recipientEmail,
@@ -191,5 +214,90 @@ export function parseRecipientSnapshot(value: unknown, clientAccountId: string):
     recipientEmailVerifiedAt: verifiedAt,
     enabled: row.enabled,
     revision,
+    sms,
+  };
+}
+
+function parseGhlLeadSmsSnapshot(value: unknown): GhlLeadSmsSnapshot | null {
+  const row = record(value);
+  if (!row) return null;
+  if (row.event !== "ghl_lead_received" || row.requiredConsentVersion !== "ghl-lead-sms-v1") return null;
+  if (typeof row.phoneOnFile !== "boolean" || typeof row.phoneVerified !== "boolean") return null;
+  if (typeof row.smsEnabled !== "boolean" || typeof row.handsetProven !== "boolean") return null;
+  if (typeof row.linkOutstanding !== "boolean" || typeof row.ready !== "boolean") return null;
+  if (row.recipientPhoneMasked !== null && typeof row.recipientPhoneMasked !== "string") return null;
+  const phoneVerifiedAt = timestamp(row.phoneVerifiedAt);
+  if (row.phoneVerifiedAt !== null && phoneVerifiedAt === null) return null;
+  const consentRecordedAt = timestamp(row.consentRecordedAt);
+  if (row.consentRecordedAt !== null && consentRecordedAt === null) return null;
+  const smsEnabledAt = timestamp(row.smsEnabledAt);
+  if (row.smsEnabledAt !== null && smsEnabledAt === null) return null;
+  const suppressedAt = timestamp(row.suppressedAt);
+  if (row.suppressedAt !== null && suppressedAt === null) return null;
+  const handsetProvenAt = timestamp(row.handsetProvenAt);
+  if (row.handsetProvenAt !== null && handsetProvenAt === null) return null;
+  const consentStatus =
+    row.consentStatus === "not_recorded" ||
+    row.consentStatus === "recorded" ||
+    row.consentStatus === "blocked_by_prior_consent"
+      ? row.consentStatus
+      : null;
+  if (!consentStatus) return null;
+  const suppression =
+    row.suppression === "clear" || row.suppression === "suppressed" || row.suppression === "unknown"
+      ? row.suppression
+      : null;
+  if (!suppression) return null;
+  if (row.consentVersion !== null && typeof row.consentVersion !== "string") return null;
+  if (!Array.isArray(row.blockers) || !row.blockers.every((item) => typeof item === "string")) return null;
+  return {
+    event: "ghl_lead_received",
+    requiredConsentVersion: "ghl-lead-sms-v1",
+    recipientPhoneMasked: row.recipientPhoneMasked,
+    phoneOnFile: row.phoneOnFile,
+    phoneVerified: row.phoneVerified,
+    phoneVerifiedAt,
+    consentStatus,
+    consentVersion: row.consentVersion,
+    consentRecordedAt,
+    smsEnabled: row.smsEnabled,
+    smsEnabledAt,
+    suppression,
+    suppressedAt,
+    handsetProven: row.handsetProven,
+    handsetProvenAt,
+    linkOutstanding: row.linkOutstanding,
+    ready: row.ready,
+    blockers: [...row.blockers],
+  };
+}
+
+export function emptyGhlLeadSmsSnapshot(): GhlLeadSmsSnapshot {
+  return {
+    event: "ghl_lead_received",
+    requiredConsentVersion: "ghl-lead-sms-v1",
+    recipientPhoneMasked: null,
+    phoneOnFile: false,
+    phoneVerified: false,
+    phoneVerifiedAt: null,
+    consentStatus: "not_recorded",
+    consentVersion: null,
+    consentRecordedAt: null,
+    smsEnabled: false,
+    smsEnabledAt: null,
+    suppression: "unknown",
+    suppressedAt: null,
+    handsetProven: false,
+    handsetProvenAt: null,
+    linkOutstanding: false,
+    ready: false,
+    blockers: [
+      "phone_missing",
+      "phone_not_verified",
+      "ghl_consent_not_recorded",
+      "handset_not_proven",
+      "sms_preference_off",
+      "stop_state_unknown",
+    ],
   };
 }

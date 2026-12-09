@@ -135,21 +135,18 @@ export function buildDestinationOnboardingChecklist(
       label: "New Lead stage configured",
       complete: Boolean(trim(input.destinationPipelineStageIdGhl)) || input.opportunityCreationEnabled === false,
     },
-    {
-      key: "core_fields_mapped",
-      label: "SA360 core fields mapped",
-      complete: assessment.blockers.every((b) => !b.includes("core field mapping missing")),
-    },
-    {
-      key: "option_mappings",
-      label: "Option mappings complete",
-      complete: !assessment.blockers.some((b) => b.includes("option mapping")),
-    },
-    {
-      key: "snapshot",
-      label: "Snapshot installed",
-      complete: input.snapshotInstalled === true,
-    },
+    ...(input.customFieldStampRequired ? [
+      {
+        key: "core_fields_mapped",
+        label: "Required legacy field mappings",
+        complete: !assessment.blockers.some((b) => b.includes("core field mapping missing")),
+      },
+      {
+        key: "option_mappings",
+        label: "Required legacy option mappings",
+        complete: !assessment.blockers.some((b) => b.includes("option mapping")),
+      },
+    ] : []),
     {
       key: "owner",
       label: "Owner configured or optional",
@@ -227,16 +224,6 @@ export function evaluateDestinationReadiness(
     }
   }
 
-  if (!input.requiredFieldsInstalled) {
-    blockers.push("SA360 required custom fields are not marked installed.");
-    missingConfig.push("requiredFieldsInstalled");
-  }
-
-  if (!input.snapshotInstalled) {
-    blockers.push("GHL snapshot is not marked installed.");
-    missingConfig.push("snapshotInstalled");
-  }
-
   const { idMap, source } = resolveSa360CustomFieldIdMap({
     destinationMapJson: input.sa360CustomFieldIdMapJson,
     useEnvFallback: false,
@@ -275,14 +262,9 @@ export function evaluateDestinationReadiness(
     rows: optionMappingRows,
   });
 
-  if (fieldMapping.coreRequiredMissing.length > 0) {
-    const msg = `SA360 core field mapping missing: ${fieldMapping.coreRequiredMissing.join(", ")}.`;
-    if (fieldMapping.customFieldStampRequired) {
-      blockers.push(msg);
-      missingConfig.push("sa360CustomFieldIdMapJson");
-    } else {
-      warnings.push(msg);
-    }
+  if (fieldMapping.customFieldStampRequired && !fieldMapping.coreRequiredComplete) {
+    blockers.push(`SA360 core field mapping missing: ${fieldMapping.coreRequiredMissing.join(", ")}.`);
+    missingConfig.push("sa360CustomFieldIdMapJson");
   }
 
   if (!ownerConfigured(input)) {
@@ -295,11 +277,10 @@ export function evaluateDestinationReadiness(
     warnings.push("Workflow not configured; configure workflow or use tag-trigger fallback.");
   }
 
-  for (const w of optionMappingWarnings) {
-    if (w.includes("missing")) {
-      blockers.push(`Option mapping: ${w}`);
-    } else {
-      warnings.push(w);
+  if (fieldMapping.customFieldStampRequired) {
+    for (const warning of optionMappingWarnings) {
+      if (warning.includes("missing")) blockers.push(`Option mapping: ${warning}`);
+      else warnings.push(warning);
     }
   }
 
@@ -315,8 +296,6 @@ export function evaluateDestinationReadiness(
 
   const readyForDirectCanary =
     readyForSimulation &&
-    input.snapshotInstalled === true &&
-    input.requiredFieldsInstalled === true &&
     (!fieldMapping.customFieldStampRequired || fieldMapping.coreRequiredComplete) &&
     ownerConfigured(input) &&
     workflowConfigured(input);
@@ -341,7 +320,7 @@ export function evaluateDestinationReadiness(
     recommendedNextAction =
       "Destination is ready for simulation and direct canary. Create a routing rule when a source is ready.";
   } else if (readyForSimulation) {
-    recommendedNextAction = "Finish pipeline, field mappings, snapshot, and workflow/owner settings.";
+    recommendedNextAction = "Complete the required workflow, owner, or delivery settings.";
   }
 
   const fieldMappingResult: Sa360FieldMappingReadiness = {
@@ -379,8 +358,7 @@ export function evaluateDestinationReadiness(
   const coreFieldsItem = assessment.checklist.find((c) => c.key === "core_fields_mapped");
   if (coreFieldsItem) {
     coreFieldsItem.detail = `${fieldMapping.coreRequiredMapped.length}/${SA360_CORE_REQUIRED_FIELD_KEYS.length} core fields mapped (${fieldMapping.source})`;
-    coreFieldsItem.complete =
-      input.requiredFieldsInstalled === true && fieldMapping.coreRequiredComplete;
+    coreFieldsItem.complete = fieldMapping.coreRequiredComplete;
   }
 
   return assessment;

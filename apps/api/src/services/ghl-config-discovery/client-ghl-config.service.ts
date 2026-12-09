@@ -1,4 +1,4 @@
-import type { ClientGhlDestination } from "@prisma/client";
+import type { ClientGhlDestination, Prisma } from "@prisma/client";
 import type { RoutingRuleGhlConfigBody } from "../../schemas/ghl-config.schema.js";
 import {
   findClientAccountById,
@@ -29,6 +29,9 @@ import {
 } from "./routing-rule-ghl-config.service.js";
 import { buildFieldMappingSaveReport } from "../sa360-custom-field-mapping.service.js";
 import type { GhlDiscoveredCustomField } from "./ghl-config-discovery.types.js";
+import { logger } from "../../lib/logger.js";
+import { discoverGhlLocationConfig } from "./ghl-config-discovery.service.js";
+import { mergeDiscoveredSourceFieldAssignments } from "./ghl-source-field-auto-mapping.js";
 import { lalAiBot1VetSavePatch } from "../ghl-delivery-adapter/lal-ai-bot1-vet-snapshot.js";
 import {
   informationalDiscoverySummary,
@@ -258,7 +261,7 @@ export async function saveClientGhlConfig(
     });
     if (!lalPatch.ok) return lalPatch;
     const lal = lalPatch.configuration;
-    const effectiveBody = lal.applied
+    const configuredBody = lal.applied
       ? {
           ...body,
           destinationWorkflowIdGhl: lal.destinationWorkflowIdGhl,
@@ -268,6 +271,15 @@ export async function saveClientGhlConfig(
           sourceEnrichmentPolicyJson: lal.sourceEnrichmentPolicy,
         }
       : body;
+    const automaticSourceMap = body.sourceAttributeFieldMapJson === undefined
+      ? mergeDiscoveredSourceFieldAssignments(
+          snapFields,
+          configuredBody.sourceAttributeFieldMapJson ?? lockedDest?.sourceAttributeFieldMapJson
+        )
+      : undefined;
+    const effectiveBody = automaticSourceMap
+      ? { ...configuredBody, sourceAttributeFieldMapJson: automaticSourceMap }
+      : configuredBody;
 
     const upserted = await upsertClientGhlDestination(
       client.clientAccountId,
@@ -299,4 +311,63 @@ export async function saveClientGhlConfig(
   });
   if (!("ok" in authorized)) return authorized;
   return authorized.value;
+}
+
+/** Assign fields after a successful client-linked OAuth install or explicit linkage. */
+export async function autoMapConnectedGhlDestination(
+  clientAccountId: string,
+  locationId: string,
+  fetchImpl?: typeof fetch
+): Promise<void> {
+  try {
+    const client = await findClientAccountById(clientAccountId);
+    if (!client || (client.ghlDestination && client.ghlDestination.destinationSubaccountIdGhl !== locationId)) return;
+    const stored = await readInformationalGhlLocationSnapshot(locationId);
+    if (!stored.current) {
+      const discovery = await discoverGhlLocationConfig({ locationId, refresh: true, fetchImpl });
+      if (!discovery.ok) return;
+    }
+
+    await withCurrentOperationalSnapshot(locationId, {}, async (tx, snapshot) => {
+      const connections = await tx.$queryRaw<{ locationName: string | null }[]>`
+        SELECT "locationName"
+        FROM "GhlLocationConnection"
+        WHERE "locationId" = ${locationId}
+          AND "clientAccountId" = ${clientAccountId}
+          AND "connectionStatus" = 'connected'
+        FOR UPDATE
+      `;
+      if (!connections[0]) return;
+
+      const existing = await tx.clientGhlDestination.upsert({
+        where: { clientAccountId },
+        create: {
+          clientAccountId,
+          destinationSubaccountIdGhl: locationId,
+          locationName: snapshot.locationName ?? connections[0].locationName,
+          ghlConnectionStatus: ghlStatusFromConnection("connected"),
+        },
+        update: {},
+      });
+      // The row may have been created or edited by an operator during discovery.
+      await tx.$queryRaw`
+        SELECT "id" FROM "ClientGhlDestination" WHERE "id" = ${existing.id} FOR UPDATE
+      `;
+      const locked = await tx.clientGhlDestination.findUnique({ where: { id: existing.id } });
+      if (locked?.destinationSubaccountIdGhl !== locationId) return;
+      const fields = (snapshot.customFieldsJson as GhlDiscoveredCustomField[]) ?? [];
+      const sourceMap = mergeDiscoveredSourceFieldAssignments(fields, locked.sourceAttributeFieldMapJson);
+      if (sourceMap) {
+        await tx.clientGhlDestination.update({
+          where: { id: locked.id },
+          data: { sourceAttributeFieldMapJson: sourceMap as Prisma.InputJsonValue },
+        });
+      }
+    });
+  } catch {
+    logger.warn("ghl_destination_auto_mapping", {
+      event: "assignment_failed",
+      location_suffix: locationId.slice(-4),
+    });
+  }
 }

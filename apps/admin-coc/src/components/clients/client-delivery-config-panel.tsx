@@ -19,6 +19,8 @@ import {
   readinessStatusLabel,
 } from "@/lib/delivery-readiness/delivery-readiness-display";
 import { cn } from "@/lib/utils";
+import { savedFieldIds } from "@/lib/clients/onboarding/ghl-field-coverage";
+import type { GhlDiscoveredCustomField } from "@/lib/ghl-config/types";
 
 function RecoveryBanner({ summary }: { summary: ClientDeliveryConfigSummary }) {
   if (summary.issueCodes.includes("oauth_revoked")) {
@@ -67,6 +69,9 @@ export function ClientDeliveryConfigPanel({
 }) {
   const router = useRouter();
   const [summary, setSummary] = useState(initialSummary);
+  const [mappingRevision, setMappingRevision] = useState(0);
+  const [discoveredFields, setDiscoveredFields] = useState<GhlDiscoveredCustomField[]>([]);
+  const savedFieldCount = Object.keys(savedFieldIds(summary.ghlDestination?.sourceAttributeFieldMapJson)).length;
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const conn = summary.connection;
@@ -161,7 +166,9 @@ export function ClientDeliveryConfigPanel({
             locationName={summary.locationName}
             destination={summary.ghlDestination}
             destinationReadiness={readiness}
+            onDiscovered={setDiscoveredFields}
             onSaved={({ ghlDestination, destinationReadiness }) => {
+              setMappingRevision((revision) => revision + 1);
               setSummary((prev) => ({
                 ...prev,
                 ghlDestination,
@@ -170,16 +177,24 @@ export function ClientDeliveryConfigPanel({
               router.refresh();
             }}
           />
-          <SourceFieldMappingSection
-            clientAccountId={summary.clientAccountId}
-            locationId={summary.locationId}
-            ghlDestination={summary.ghlDestination}
-            discoveredCustomFields={[]}
-            onSaved={(ghlDestination) => {
-              setSummary((prev) => ({ ...prev, ghlDestination }));
-              router.refresh();
-            }}
-          />
+          <details className="rounded-lg border p-3 text-sm">
+            <summary className="cursor-pointer font-medium">Survey field mappings ({savedFieldCount} saved)</summary>
+            {discoveredFields.length > 0 ? (
+              <SourceFieldMappingSection
+                key={mappingRevision}
+                clientAccountId={summary.clientAccountId}
+                locationId={summary.locationId}
+                ghlDestination={summary.ghlDestination}
+                discoveredCustomFields={discoveredFields}
+                onSaved={(ghlDestination) => {
+                  setSummary((prev) => ({ ...prev, ghlDestination }));
+                  router.refresh();
+                }}
+              />
+            ) : (
+              <p className="mt-2 text-xs text-muted-foreground">Discover GHL config to review available contact fields.</p>
+            )}
+          </details>
         </>
       ) : null}
 
@@ -194,10 +209,6 @@ export function ClientDeliveryConfigPanel({
               {readinessStatusLabel(readiness.readinessStatus)}
             </Badge>
           </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            GHL destination configuration only. Legacy master-source routing rules are a separate cutover check and
-            are not part of this checklist.
-          </p>
           <p className="mt-1 text-xs text-muted-foreground">{readiness.recommendedNextAction}</p>
           <ul className="mt-3 space-y-1 text-sm">
             {readiness.checklist.map((item) => (

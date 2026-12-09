@@ -12,7 +12,7 @@ import { executeLiveCanaryForPlan } from "../ghl-delivery-adapter/ghl-live-canar
 import { evaluateLiveCanaryPreflight } from "../ghl-delivery-adapter/ghl-live-canary-gates.service.js";
 import { LAL_AI_BOT1_VET_WEBFORM_WORKFLOW_NAME } from "../ghl-delivery-adapter/lal-ai-bot1-vet-snapshot.js";
 import type { LeadDeliveryPlan } from "@prisma/client";
-import { getClientDeliveryConfigSummary, saveClientGhlConfig } from "./client-ghl-config.service.js";
+import { autoMapConnectedGhlDestination, getClientDeliveryConfigSummary, saveClientGhlConfig } from "./client-ghl-config.service.js";
 import { getRoutingRuleGhlConfigSummary, saveRoutingRuleGhlConfig } from "./routing-rule-ghl-config.service.js";
 
 const clientIds: string[] = [];
@@ -81,17 +81,62 @@ test("a failed refresh with no prior snapshot rejects the save", async () => {
   assert.deepEqual(await operationalImage(world), before);
 });
 
-test("a complete snapshot with an empty workflow list still allows a save and does not invent a workflow", async () => {
+test("connection setup creates a destination with mappings from the linked location", async () => {
   const world = await seedWorld({ live: false });
+  await prisma.clientGhlDestination.delete({ where: { clientAccountId: world.clientAccountId } });
   await insertSnapshot(world.locationId, {
     ...completeSnapshot(world.locationId),
+    customFieldsJson: [
+      { id: "field_age", name: "Vet - Age", fieldKey: "contact.vet_age", dataType: "NUMERICAL" },
+      { id: "field_dob", name: "Date of Birth", fieldKey: "contact.date_of_birth", dataType: "DATE" },
+    ],
+  });
+
+  await autoMapConnectedGhlDestination(world.clientAccountId, world.locationId);
+  const destination = (await operationalImage(world)).destination;
+  assert.deepEqual(destination.sourceAttributeFieldMapJson, {
+    age: { ghlFieldKey: "field_age", requirement: "optional" },
+    date_of_birth: { ghlFieldKey: "field_dob", requirement: "optional" },
+  });
+  assert.equal(destination.destinationSubaccountIdGhl, world.locationId);
+  assert.equal(destination.deliveryEnabled, false);
+  assert.equal(destination.clientCutoverApproved, false);
+  assert.equal(destination.destinationWorkflowIdGhl, null);
+
+  await prisma.clientGhlDestination.update({
+    where: { clientAccountId: world.clientAccountId },
+    data: {
+      sourceAttributeFieldMapJson: {
+        age: { ghlFieldKey: "operator_age_override", requirement: "delivery_required" },
+      },
+    },
+  });
+  await autoMapConnectedGhlDestination(world.clientAccountId, world.locationId);
+  assert.deepEqual((await operationalImage(world)).destination.sourceAttributeFieldMapJson, {
+    age: { ghlFieldKey: "operator_age_override", requirement: "delivery_required" },
+    date_of_birth: { ghlFieldKey: "field_dob", requirement: "optional" },
+  });
+});
+
+test("a complete snapshot with an empty workflow list still allows a save and does not invent a workflow", async () => {
+  const world = await seedWorld({ live: false });
+  const snapshot = completeSnapshot(world.locationId);
+  await insertSnapshot(world.locationId, {
+    ...snapshot,
     workflowsJson: [],
+    customFieldsJson: [
+      ...(snapshot.customFieldsJson as Prisma.InputJsonArray),
+      { id: "field_age", name: "Age", fieldKey: "contact.age", dataType: "NUMERICAL" },
+    ],
   });
   const saved = await saveClientGhlConfig(world.clientAccountId, { locationId: world.locationId });
   assert.equal("ghlDestination" in saved, true);
   const after = await operationalImage(world);
   assert.equal(after.destination.destinationWorkflowIdGhl, "wf_saved");
   assert.equal(after.destination.deliveryEnabled, false);
+  assert.deepEqual(after.destination.sourceAttributeFieldMapJson, {
+    age: { ghlFieldKey: "field_age", requirement: "optional" },
+  });
   assert.deepEqual(after.destination.sa360CustomFieldIdMapJson, {
     sa360_lead_uid: "field_keep",
     sa360_campaign_id: "field_campaign",

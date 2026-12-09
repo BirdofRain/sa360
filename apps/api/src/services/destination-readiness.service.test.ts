@@ -69,3 +69,21 @@ test("oauth revoked surfaces recovery issue code", () => {
   assert.ok(assessment.issueCodes.includes("oauth_revoked"));
   assert.ok(assessment.blockers.some((b) => /revoked/i.test(b)));
 });
+
+test("client destination readiness uses the configured delivery capabilities without snapshot install flags", () => {
+  const input = baseInput({
+    snapshotInstalled: false,
+    requiredFieldsInstalled: false,
+    opportunityCreationEnabled: false,
+    destinationPipelineIdGhl: null,
+    destinationPipelineStageIdGhl: null,
+  });
+  const readiness = evaluateDestinationReadiness(input);
+  assert.equal(readiness.readyForDirectCanary, true);
+  assert.deepEqual(readiness.blockers, []);
+  assert.ok(!readiness.checklist.some(({ key }) => ["snapshot", "core_fields_mapped", "option_mappings"].includes(key)));
+
+  const legacy = evaluateDestinationReadiness({ ...input, customFieldStampRequired: true });
+  assert.equal(legacy.readyForDirectCanary, false);
+  assert.ok(legacy.missingConfig.includes("sa360CustomFieldIdMapJson"));
+});

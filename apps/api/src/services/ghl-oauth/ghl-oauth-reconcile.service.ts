@@ -13,6 +13,7 @@ import {
 } from "./ghl-oauth-company-location-token.service.js";
 import { fetchGhlLocationName } from "./ghl-oauth-client.service.js";
 import type { GhlOAuthExchangeResult } from "./ghl-oauth-client.service.js";
+import { autoMapConnectedGhlDestination } from "../ghl-config-discovery/client-ghl-config.service.js";
 import { persistOAuthTokensForLocation } from "./ghl-location-token.service.js";
 import { presentGhlLocationConnection } from "./ghl-connection.present.js";
 
@@ -172,6 +173,10 @@ export async function reconcileGhlOAuthPendingWithLocation(
     status: "reconciled",
     lastError: null,
   });
+
+  if (connectionStatus === "connected" && row.clientAccountId && !deps.persistTokens) {
+    await autoMapConnectedGhlDestination(row.clientAccountId, locationId, fetchImpl);
+  }
 
   const updated = await findByLocation(locationId);
   return {

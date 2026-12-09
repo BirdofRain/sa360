@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { notificationSaveAttempt, preferenceSaveKey, recipientSaveKey } from "./attempt.ts";
 import {
+  emptyGhlLeadSmsSnapshot,
   normalizeNotificationRecipient,
   parsePreferenceSnapshot,
   parsePreferenceWriteSnapshot,
@@ -108,6 +109,7 @@ test("the recipient snapshot keeps one normalized address and its revision", () 
     recipientEmailVerifiedAt: null,
     enabled: false,
     revision: 0,
+    sms: emptyGhlLeadSmsSnapshot(),
   });
   assert.equal(parseRecipientSnapshot({
     ok: true,

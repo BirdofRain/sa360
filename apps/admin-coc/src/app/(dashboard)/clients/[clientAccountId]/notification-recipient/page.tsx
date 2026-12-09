@@ -67,8 +67,8 @@ export default async function NotificationRecipientPage({
           </Link>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">Delivery notification recipient</h1>
           <p className="mt-1 text-sm text-slate-600">
-            One verified email for {clientDisplayName}. Team Workspace can turn notification on or off after this
-            address is saved. This page does not send email.
+            Email and text recipient readiness for {clientDisplayName}. Team Workspace can turn notifications on or
+            off after the recipient is ready. This page does not send email or text messages.
           </p>
           <p className="font-mono text-xs text-slate-500">{id}</p>
         </div>

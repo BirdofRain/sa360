@@ -15,7 +15,7 @@ moduleLoader._load = function (request: string, parent: NodeModule, isMain: bool
   return originalLoad.call(this, request, parent, isMain);
 };
 
-import type { RecipientSnapshot } from "@/lib/notification-setup/model";
+import { emptyGhlLeadSmsSnapshot, type RecipientSnapshot } from "@/lib/notification-setup/model";
 
 type FormModule = typeof import("./notification-recipient-form.tsx");
 let NotificationRecipientForm: FormModule["NotificationRecipientForm"];
@@ -32,6 +32,7 @@ const empty: RecipientSnapshot = {
   recipientEmailVerifiedAt: null,
   enabled: false,
   revision: 0,
+  sms: emptyGhlLeadSmsSnapshot(),
 };
 
 function saved(email: string, revision: number, enabled = false): RecipientSnapshot {
@@ -42,6 +43,23 @@ function saved(email: string, revision: number, enabled = false): RecipientSnaps
     recipientEmailVerifiedAt: "2026-11-09T18:04:00.000Z",
     enabled,
     revision,
+    sms: {
+      ...emptyGhlLeadSmsSnapshot(),
+      recipientPhoneMasked: "+1••••0123",
+      phoneOnFile: true,
+      phoneVerified: true,
+      phoneVerifiedAt: "2026-11-09T18:05:00.000Z",
+      consentStatus: "recorded",
+      consentVersion: "ghl-lead-sms-v1",
+      consentRecordedAt: "2026-11-09T18:06:00.000Z",
+      smsEnabled: true,
+      smsEnabledAt: "2026-11-09T18:07:00.000Z",
+      suppression: "clear",
+      handsetProven: true,
+      handsetProvenAt: "2026-11-09T18:08:00.000Z",
+      ready: true,
+      blockers: [],
+    },
   };
 }
 
@@ -70,6 +88,8 @@ test("the form does not invent a recipient and rejects more than one address", (
   assert.match(screen.getByText(/turns this notification off/).textContent ?? "", /Team Workspace/);
   assert.equal(document.body.textContent?.includes("portal"), true);
   assert.equal(document.body.textContent?.includes("@"), false);
+  assert.match(screen.getByText("Text notifications for new GHL leads").textContent ?? "", /Text notifications/);
+  assert.equal(document.body.textContent?.includes("SA360_SMS_NOTIFICATIONS_ENABLED"), false);
 
   fireEvent.change(input, { target: { value: "Alex <owner@example.com>" } });
   fireEvent.click(screen.getByRole("button", { name: "Save recipient" }));
@@ -79,6 +99,41 @@ test("the form does not invent a recipient and rejects more than one address", (
   fireEvent.change(input, { target: { value: "owner@example.com, other@example.com" } });
   fireEvent.click(screen.getByRole("button", { name: "Save recipient" }));
   assert.equal(calls.length, 0);
+});
+
+test("the GHL SMS section masks the phone and links to the existing opt-in flow", () => {
+  const smsBlocked: RecipientSnapshot = {
+    ...saved("owner@example.com", 2),
+    sms: {
+      ...emptyGhlLeadSmsSnapshot(),
+      recipientPhoneMasked: "+1••••1212",
+      phoneOnFile: true,
+      phoneVerified: true,
+      phoneVerifiedAt: "2026-11-09T18:05:00.000Z",
+      consentStatus: "blocked_by_prior_consent",
+      consentVersion: "external-webhook-sms-v2",
+      suppression: "suppressed",
+      suppressedAt: "2026-11-09T18:06:00.000Z",
+      linkOutstanding: true,
+      blockers: ["prior_consent_retained", "stop_suppressed", "sms_preference_off"],
+    },
+  };
+  render(
+    <NotificationRecipientForm
+      clientAccountId="alex_gross"
+      recipient={smsBlocked}
+      actions={{
+        save: async () => ({ ok: false, error: "request_failed", recipient: null }),
+        reload: async () => ({ ok: true, recipient: smsBlocked }),
+      }}
+    />
+  );
+  assert.equal(document.body.textContent?.includes("+15555551212"), false);
+  assert.match(screen.getByText("+1••••1212").textContent ?? "", /1212/);
+  assert.match(screen.getByText(/Blocked by existing external-webhook-sms-v2 consent/).textContent ?? "", /Blocked/);
+  assert.match(screen.getByText(/STOP suppressed/).textContent ?? "", /STOP/);
+  const link = screen.getByRole("link", { name: "Start or continue SMS opt-in in Team Workspace" });
+  assert.equal(link.getAttribute("href"), "/team-workspace/alex_gross?guide=delivery_notifications");
 });
 
 test("saving waits for confirmation and a conflict reloads the saved address", async () => {
@@ -151,7 +206,7 @@ test("a confirmed save shows the verified address and a stale save does not", as
   const conflict = await screen.findByText(/changed somewhere else/);
   assert.equal(conflict.textContent?.includes("Saved"), false);
   assert.equal((screen.getByLabelText("Email address") as HTMLInputElement).value, "current@example.com");
-  assert.equal(screen.getByText("On").textContent, "On");
+  assert.equal(screen.getAllByText("On").some((node) => node.textContent === "On"), true);
 
   view.rerender(
     <NotificationRecipientForm clientAccountId="aaron_lee" recipient={{ ...empty, clientAccountId: "aaron_lee" }} actions={actions} />

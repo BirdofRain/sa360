@@ -13,6 +13,7 @@ import {
   isRetryableNotificationError,
   normalizeNotificationRecipient,
   notificationErrorMessage,
+  type GhlLeadSmsSnapshot,
   type NotificationErrorCode,
   type RecipientSnapshot,
 } from "@/lib/notification-setup/model";
@@ -62,6 +63,51 @@ function successMessage(
     ? ""
     : " The follow-up read did not load. The address shown is the one the save confirmed.";
   return `${saved}${scope}${replay}${follow}`;
+}
+
+function yesNo(value: boolean): string {
+  return value ? "Yes" : "No";
+}
+
+function smsConsentLabel(sms: GhlLeadSmsSnapshot): string {
+  if (sms.consentStatus === "recorded") {
+    return `Recorded ${sms.requiredConsentVersion}${sms.consentRecordedAt ? ` ${formatVerifiedAt(sms.consentRecordedAt) ?? ""}` : ""}`.trim();
+  }
+  if (sms.consentStatus === "blocked_by_prior_consent") {
+    return `Blocked by existing ${sms.consentVersion ?? "prior"} consent`;
+  }
+  return "Not recorded";
+}
+
+function smsSuppressionLabel(sms: GhlLeadSmsSnapshot): string {
+  if (sms.suppression === "suppressed") {
+    return `STOP suppressed${sms.suppressedAt ? ` ${formatVerifiedAt(sms.suppressedAt) ?? ""}` : ""}`.trim();
+  }
+  if (sms.suppression === "clear") return "Clear";
+  return "Unknown";
+}
+
+function smsBlockerLabel(blocker: string): string {
+  switch (blocker) {
+    case "phone_missing":
+      return "No mobile number is on file.";
+    case "phone_not_verified":
+      return "The phone number is not verified.";
+    case "ghl_consent_not_recorded":
+      return "GHL lead-text consent is not recorded.";
+    case "prior_consent_retained":
+      return "A prior SMS consent version is retained and cannot be overwritten here.";
+    case "handset_not_proven":
+      return "Handset ownership is not proven.";
+    case "sms_preference_off":
+      return "The SMS preference is off.";
+    case "stop_suppressed":
+      return "STOP suppression is active.";
+    case "stop_state_unknown":
+      return "STOP/suppression state is unknown.";
+    default:
+      return blocker.replaceAll("_", " ");
+  }
 }
 
 export function NotificationRecipientForm({
@@ -186,7 +232,7 @@ export function NotificationRecipientForm({
         {confirmed.enabled ? " It is on for the saved recipient." : " It is off now."}
       </WarningBanner>
       <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-        <h2 className="text-base font-semibold text-slate-950">Current recipient</h2>
+        <h2 className="text-base font-semibold text-slate-950">Email notifications for accepted deliveries</h2>
         <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-3">
           <div>
             <dt className="text-xs font-medium text-slate-500">Address</dt>
@@ -207,6 +253,68 @@ export function NotificationRecipientForm({
           Revision {confirmed.revision}. One address. This screen does not copy a portal sign-in address and does not
           send email.
         </p>
+      </section>
+      <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+        <h2 className="text-base font-semibold text-slate-950">Text notifications for new GHL leads</h2>
+        <p className="mt-2 text-sm text-slate-700">
+          The enrolled recipient gets a text after SA360 delivers a lead contact to this client&apos;s linked GoHighLevel
+          location. This section shows recipient readiness only. It does not show or change production-wide sending
+          switches, and opening this page never sends a text.
+        </p>
+        <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+          <div>
+            <dt className="text-xs font-medium text-slate-500">Recipient</dt>
+            <dd className="mt-1 font-mono text-slate-900">{confirmed.sms.recipientPhoneMasked ?? "None on file"}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-slate-500">Verification</dt>
+            <dd className="mt-1 text-slate-900">
+              {confirmed.sms.phoneVerified
+                ? `Verified ${formatVerifiedAt(confirmed.sms.phoneVerifiedAt) ?? ""}`.trim()
+                : "Not verified"}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-slate-500">GHL consent</dt>
+            <dd className="mt-1 text-slate-900">{smsConsentLabel(confirmed.sms)}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-slate-500">SMS preference</dt>
+            <dd className="mt-1 text-slate-900">{confirmed.sms.smsEnabled ? "On" : "Off"}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-slate-500">STOP / suppression</dt>
+            <dd className="mt-1 text-slate-900">{smsSuppressionLabel(confirmed.sms)}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-slate-500">Pending confirmation link</dt>
+            <dd className="mt-1 text-slate-900">{yesNo(confirmed.sms.linkOutstanding)}</dd>
+          </div>
+        </dl>
+        <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
+          <p className="font-medium text-slate-900">
+            Recipient readiness: {confirmed.sms.ready ? "Ready for a later approved GHL SMS test" : "Not ready"}
+          </p>
+          {confirmed.sms.blockers.length > 0 ? (
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-slate-700">
+              {confirmed.sms.blockers.map((blocker) => (
+                <li key={blocker}>{smsBlockerLabel(blocker)}</li>
+              ))}
+            </ul>
+          ) : null}
+          <p className="mt-2 text-xs text-slate-600">
+            Required consent version: <span className="font-mono">{confirmed.sms.requiredConsentVersion}</span>.
+            Prior external-webhook SMS consent is preserved and reported as a blocker.
+          </p>
+        </div>
+        <div className="mt-3">
+          <Link
+            href={`/team-workspace/${encodeURIComponent(clientAccountId)}?guide=delivery_notifications`}
+            className="inline-flex min-h-8 items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 text-sm font-medium text-slate-800"
+          >
+            Start or continue SMS opt-in in Team Workspace
+          </Link>
+        </div>
       </section>
       <form
         noValidate

@@ -12,6 +12,8 @@ import { createHash, randomUUID } from "node:crypto";
 
 import { Prisma, type PrismaClient } from "@prisma/client";
 
+import { SMS_CONSENT_VERSION_GHL } from "../external-webhook-notification/sms-disclosure.js";
+import { maskE164 } from "../external-webhook-notification/sms-opt-in-link.js";
 import { normalizeRecipientEmail } from "./notification-preference.js";
 
 const RECIPIENT_ACTION = "recipient";
@@ -28,6 +30,41 @@ type PreferenceRow = {
   enabledAt: Date | null;
   disabledAt: Date | null;
   revision: number;
+};
+
+type SmsPreferenceRow = {
+  recipientPhoneE164: string | null;
+  recipientPhoneVerifiedAt: Date | null;
+  smsConsentVersion: string | null;
+  smsConsentRecordedAt: Date | null;
+  smsEnabled: boolean;
+  smsEnabledAt: Date | null;
+  smsSuppressionState: string;
+  smsSuppressedAt: Date | null;
+  smsHandsetProvenAt: Date | null;
+  smsOptInTokenHash: string | null;
+  smsOptInTokenExpiresAt: Date | null;
+};
+
+export type GhlLeadSmsRecipientRead = {
+  event: "ghl_lead_received";
+  requiredConsentVersion: typeof SMS_CONSENT_VERSION_GHL;
+  recipientPhoneMasked: string | null;
+  phoneOnFile: boolean;
+  phoneVerified: boolean;
+  phoneVerifiedAt: string | null;
+  consentStatus: "not_recorded" | "recorded" | "blocked_by_prior_consent";
+  consentVersion: string | null;
+  consentRecordedAt: string | null;
+  smsEnabled: boolean;
+  smsEnabledAt: string | null;
+  suppression: "clear" | "suppressed" | "unknown";
+  suppressedAt: string | null;
+  handsetProven: boolean;
+  handsetProvenAt: string | null;
+  linkOutstanding: boolean;
+  ready: boolean;
+  blockers: string[];
 };
 
 export type DeliveryNotificationConfigFailure = {
@@ -75,6 +112,7 @@ export type DeliveryNotificationRecipientRead = {
   disabledAt: string | null;
   revision: number;
   channel: "email";
+  sms: GhlLeadSmsRecipientRead;
 };
 
 export type DeliveryNotificationRecipientConfigResult =
@@ -113,6 +151,17 @@ export async function readDeliveryNotificationRecipient(
           enabledAt: true,
           disabledAt: true,
           revision: true,
+          recipientPhoneE164: true,
+          recipientPhoneVerifiedAt: true,
+          smsConsentVersion: true,
+          smsConsentRecordedAt: true,
+          smsEnabled: true,
+          smsEnabledAt: true,
+          smsSuppressionState: true,
+          smsSuppressedAt: true,
+          smsHandsetProvenAt: true,
+          smsOptInTokenHash: true,
+          smsOptInTokenExpiresAt: true,
         },
       },
     },
@@ -131,6 +180,7 @@ export async function readDeliveryNotificationRecipient(
       disabledAt: null,
       revision: 0,
       channel: "email",
+      sms: smsRecipientRead(null),
     };
   }
   const recipientVerified = Boolean(
@@ -147,6 +197,56 @@ export async function readDeliveryNotificationRecipient(
     disabledAt: iso(row.disabledAt),
     revision: row.revision,
     channel: "email",
+    sms: smsRecipientRead(row),
+  };
+}
+
+function smsRecipientRead(row: SmsPreferenceRow | null, now: Date = new Date()): GhlLeadSmsRecipientRead {
+  const consentStatus =
+    row?.smsConsentRecordedAt && row.smsConsentVersion === SMS_CONSENT_VERSION_GHL
+      ? "recorded"
+      : row?.smsConsentRecordedAt
+        ? "blocked_by_prior_consent"
+        : "not_recorded";
+  const suppression =
+    row?.smsSuppressionState === "clear" || row?.smsSuppressionState === "suppressed"
+      ? row.smsSuppressionState
+      : "unknown";
+  const linkOutstanding = Boolean(
+    row?.smsOptInTokenHash &&
+      row.smsOptInTokenExpiresAt &&
+      row.smsOptInTokenExpiresAt.getTime() > now.getTime() &&
+      !row.smsConsentRecordedAt &&
+      !row.smsEnabled
+  );
+  const blockers: string[] = [];
+  if (!row?.recipientPhoneE164) blockers.push("phone_missing");
+  if (!row?.recipientPhoneVerifiedAt) blockers.push("phone_not_verified");
+  if (consentStatus === "not_recorded") blockers.push("ghl_consent_not_recorded");
+  if (consentStatus === "blocked_by_prior_consent") blockers.push("prior_consent_retained");
+  if (!row?.smsHandsetProvenAt) blockers.push("handset_not_proven");
+  if (!row?.smsEnabled) blockers.push("sms_preference_off");
+  if (suppression === "suppressed") blockers.push("stop_suppressed");
+  if (suppression === "unknown") blockers.push("stop_state_unknown");
+  return {
+    event: "ghl_lead_received",
+    requiredConsentVersion: SMS_CONSENT_VERSION_GHL,
+    recipientPhoneMasked: row?.recipientPhoneE164 ? maskE164(row.recipientPhoneE164) : null,
+    phoneOnFile: Boolean(row?.recipientPhoneE164),
+    phoneVerified: Boolean(row?.recipientPhoneVerifiedAt),
+    phoneVerifiedAt: iso(row?.recipientPhoneVerifiedAt ?? null),
+    consentStatus,
+    consentVersion: row?.smsConsentVersion ?? null,
+    consentRecordedAt: iso(row?.smsConsentRecordedAt ?? null),
+    smsEnabled: row?.smsEnabled === true,
+    smsEnabledAt: iso(row?.smsEnabledAt ?? null),
+    suppression,
+    suppressedAt: iso(row?.smsSuppressedAt ?? null),
+    handsetProven: Boolean(row?.smsHandsetProvenAt),
+    handsetProvenAt: iso(row?.smsHandsetProvenAt ?? null),
+    linkOutstanding,
+    ready: blockers.length === 0,
+    blockers,
   };
 }
 

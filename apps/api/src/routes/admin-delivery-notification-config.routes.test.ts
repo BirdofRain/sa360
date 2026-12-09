@@ -295,6 +295,56 @@ test("a recipient save verifies one lowercase mailbox and does not copy the port
   assert.equal(await prisma.clientDeliveryNotificationConfigRequest.count({ where: { requestId } }), 1);
 });
 
+test("recipient read includes masked GHL SMS status scoped to the requested client", async () => {
+  const first = await createClient("smsa");
+  const second = await createClient("smsb");
+  await prisma.clientDeliveryNotificationPreference.create({
+    data: {
+      clientAccountId: first.clientAccountId,
+      recipientEmail: "first@example.com",
+      recipientEmailVerifiedAt: new Date("2026-11-09T18:04:00.000Z"),
+      recipientPhoneE164: "+15555551212",
+      recipientPhoneVerifiedAt: new Date("2026-11-09T18:05:00.000Z"),
+      smsConsentVersion: "external-webhook-sms-v2",
+      smsConsentRecordedAt: new Date("2026-11-09T18:06:00.000Z"),
+      smsEnabled: false,
+      smsSuppressionState: "suppressed",
+      smsSuppressedAt: new Date("2026-11-09T18:07:00.000Z"),
+      smsHandsetProvenAt: new Date("2026-11-09T18:08:00.000Z"),
+      smsOptInTokenHash: "a".repeat(64),
+      smsOptInTokenExpiresAt: new Date(Date.now() + 60_000),
+      revision: 1,
+    },
+  });
+  await prisma.clientDeliveryNotificationPreference.create({
+    data: {
+      clientAccountId: second.clientAccountId,
+      recipientEmail: "second@example.com",
+      recipientEmailVerifiedAt: new Date("2026-11-09T18:04:00.000Z"),
+      recipientPhoneE164: "+15555559999",
+      recipientPhoneVerifiedAt: new Date("2026-11-09T18:05:00.000Z"),
+      smsHandsetProvenAt: new Date("2026-11-09T18:08:00.000Z"),
+      revision: 1,
+    },
+  });
+
+  const read = await app.inject({ method: "GET", url: recipientUrl(first.clientAccountId), headers: adminHeaders() });
+  assert.equal(read.statusCode, 200);
+  const body = read.json();
+  assert.equal(body.clientAccountId, first.clientAccountId);
+  assert.equal(body.sms.event, "ghl_lead_received");
+  assert.equal(body.sms.requiredConsentVersion, "ghl-lead-sms-v1");
+  assert.equal(body.sms.recipientPhoneMasked, "+1••••1212");
+  assert.equal(JSON.stringify(body).includes("+15555551212"), false);
+  assert.equal(JSON.stringify(body).includes("+15555559999"), false);
+  assert.equal(body.sms.consentStatus, "blocked_by_prior_consent");
+  assert.equal(body.sms.consentVersion, "external-webhook-sms-v2");
+  assert.equal(body.sms.suppression, "suppressed");
+  assert.equal(body.sms.linkOutstanding, false);
+  assert.equal(body.sms.ready, false);
+  assert.deepEqual(body.sms.blockers.sort(), ["prior_consent_retained", "sms_preference_off", "stop_suppressed"].sort());
+});
+
 test("revisions conflict until the caller retries, and a request id is not reused for a different write", async () => {
   const first = await createClient("rev");
   const second = await createClient("revb");
@@ -779,6 +829,33 @@ test("the recipient read shows the saved mailbox to an admin and does not write"
     disabledAt: null,
     revision: 0,
     channel: "email",
+    sms: {
+      event: "ghl_lead_received",
+      requiredConsentVersion: "ghl-lead-sms-v1",
+      recipientPhoneMasked: null,
+      phoneOnFile: false,
+      phoneVerified: false,
+      phoneVerifiedAt: null,
+      consentStatus: "not_recorded",
+      consentVersion: null,
+      consentRecordedAt: null,
+      smsEnabled: false,
+      smsEnabledAt: null,
+      suppression: "unknown",
+      suppressedAt: null,
+      handsetProven: false,
+      handsetProvenAt: null,
+      linkOutstanding: false,
+      ready: false,
+      blockers: [
+        "phone_missing",
+        "phone_not_verified",
+        "ghl_consent_not_recorded",
+        "handset_not_proven",
+        "sms_preference_off",
+        "stop_state_unknown",
+      ],
+    },
   });
   assert.equal(empty.body.includes(portalLoginEmail), false);
   assert.equal(empty.body.includes("portalLoginEmail"), false);

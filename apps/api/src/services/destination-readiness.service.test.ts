@@ -87,3 +87,23 @@ test("client destination readiness uses the configured delivery capabilities wit
   assert.equal(legacy.readyForDirectCanary, false);
   assert.ok(legacy.missingConfig.includes("sa360CustomFieldIdMapJson"));
 });
+
+test("a configured destination names no routing rule or canary as its next action", () => {
+  const assessment = evaluateDestinationReadiness(baseInput());
+  assert.equal(assessment.readyForDirectCanary, true);
+  assert.equal(assessment.recommendedNextAction, "GoHighLevel destination configuration is complete.");
+  assert.doesNotMatch(assessment.recommendedNextAction, /routing rule|canary/i);
+});
+
+test("connection failures name the connection as the next action", () => {
+  const errored = evaluateDestinationReadiness(baseInput({ connectionStatus: "error", ghlConnectionStatus: "error" }));
+  assert.ok(errored.blockers.includes("OAuth connection is in error state."));
+  assert.equal(errored.recommendedNextAction, "Fix the GHL connection error, then run a probe.");
+
+  const disconnected = evaluateDestinationReadiness(baseInput({ connectionStatus: "pending", ghlConnectionStatus: "pending" }));
+  assert.ok(disconnected.blockers.includes("GHL connection is missing or not connected."));
+  assert.equal(disconnected.recommendedNextAction, "Connect the GHL location via OAuth.");
+
+  const revoked = evaluateDestinationReadiness(baseInput({ connectionStatus: "revoked", ghlConnectionStatus: "revoked" }));
+  assert.equal(revoked.recommendedNextAction, "Reconnect the GHL location via OAuth.");
+});

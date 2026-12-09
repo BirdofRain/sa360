@@ -314,11 +314,14 @@ export function evaluateDestinationReadiness(
     recommendedNextAction = "Reconnect the GHL location via OAuth.";
   } else if (issueCodes.includes("location_unlinked")) {
     recommendedNextAction = "Connect or link a GHL location to this client.";
+  } else if (connStatus === "error") {
+    recommendedNextAction = "Fix the GHL connection error, then run a probe.";
+  } else if (!ghlConnected(input)) {
+    recommendedNextAction = "Connect the GHL location via OAuth.";
   } else if (issueCodes.includes("probe_required")) {
     recommendedNextAction = "Run a probe before discovering configuration.";
   } else if (readyForDirectCanary) {
-    recommendedNextAction =
-      "Destination is ready for simulation and direct canary. Create a routing rule when a source is ready.";
+    recommendedNextAction = "GoHighLevel destination configuration is complete.";
   } else if (readyForSimulation) {
     recommendedNextAction = "Complete the required workflow, owner, or delivery settings.";
   }

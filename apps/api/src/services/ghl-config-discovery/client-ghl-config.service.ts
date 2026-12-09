@@ -30,6 +30,7 @@ import {
 import { buildFieldMappingSaveReport } from "../sa360-custom-field-mapping.service.js";
 import type { GhlDiscoveredCustomField } from "./ghl-config-discovery.types.js";
 import { logger } from "../../lib/logger.js";
+import { isPersistedLiveDestination } from "../ghl-destination-authorization.js";
 import { discoverGhlLocationConfig } from "./ghl-config-discovery.service.js";
 import { mergeDiscoveredSourceFieldAssignments } from "./ghl-source-field-auto-mapping.js";
 import { lalAiBot1VetSavePatch } from "../ghl-delivery-adapter/lal-ai-bot1-vet-snapshot.js";
@@ -49,6 +50,11 @@ export type ClientDeliveryConfigSummary = {
   connection: GhlLocationConnectionItem | null;
   ghlDestination: ClientGhlDestinationDto | null;
   destinationReadiness: DestinationReadinessAssessment | null;
+  /**
+   * Persisted authorization to deliver live (`isPersistedLiveDestination`).
+   * Separate from configuration readiness. Reading it changes nothing.
+   */
+  liveAuthorized: boolean;
   locationMismatch: boolean;
   issueCodes: string[];
   discoverySummary: Record<string, unknown> | null;
@@ -161,6 +167,7 @@ export async function getClientDeliveryConfigSummary(
     connection,
     ghlDestination: dest ? presentClientGhlDestination(dest) : null,
     destinationReadiness,
+    liveAuthorized: isPersistedLiveDestination(dest, locationId),
     locationMismatch,
     issueCodes: [...new Set([...issueCodes, ...(destinationReadiness?.issueCodes ?? [])])],
     discoverySummary,

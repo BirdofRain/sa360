@@ -35,6 +35,11 @@ const empty: RecipientSnapshot = {
   sms: emptyGhlLeadSmsSnapshot(),
 };
 
+const unavailableSms: RecipientSnapshot = {
+  ...empty,
+  sms: null,
+};
+
 function saved(email: string, revision: number, enabled = false): RecipientSnapshot {
   return {
     clientAccountId: "alex_gross",
@@ -134,6 +139,58 @@ test("the GHL SMS section masks the phone and links to the existing opt-in flow"
   assert.match(screen.getByText(/STOP suppressed/).textContent ?? "", /STOP/);
   const link = screen.getByRole("link", { name: "Start or continue SMS opt-in in Team Workspace" });
   assert.equal(link.getAttribute("href"), "/team-workspace/alex_gross?guide=delivery_notifications");
+});
+
+test("unavailable SMS readiness keeps email usable and does not invent blockers", async () => {
+  const calls: { clientAccountId: string; recipientEmail: string }[] = [];
+  render(
+    <NotificationRecipientForm
+      clientAccountId="white_rabbit"
+      recipient={{ ...unavailableSms, clientAccountId: "white_rabbit" }}
+      actions={{
+        save: async (input) => {
+          calls.push({ clientAccountId: input.clientAccountId, recipientEmail: input.recipientEmail });
+          return {
+            ok: true,
+            recipient: { ...saved("ops@example.com", 1), clientAccountId: "white_rabbit", sms: null },
+            replayed: false,
+            refreshed: true,
+          };
+        },
+        reload: async () => ({ ok: true, recipient: { ...unavailableSms, clientAccountId: "white_rabbit" } }),
+      }}
+    />
+  );
+  assert.match(screen.getByText("SMS readiness unavailable.").textContent ?? "", /unavailable/);
+  assert.equal(screen.queryByText("No mobile number is on file."), null);
+  assert.equal(screen.queryByText("STOP/suppression state is unknown."), null);
+
+  const link = screen.getByRole("link", { name: "Start or continue SMS opt-in in Team Workspace" });
+  assert.equal(link.getAttribute("href"), "/team-workspace/white_rabbit?guide=delivery_notifications");
+  fireEvent.click(link);
+  assert.equal(calls.length, 0);
+
+  fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "Ops@Example.com" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save recipient" }));
+  await screen.findByText(/Saved/);
+  assert.deepEqual(calls, [{ clientAccountId: "white_rabbit", recipientEmail: "ops@example.com" }]);
+});
+
+test("valid empty GHL SMS readiness shows only blockers returned by the API", () => {
+  render(
+    <NotificationRecipientForm
+      clientAccountId="alex_gross"
+      recipient={{ ...empty, sms: { ...emptyGhlLeadSmsSnapshot(), blockers: ["phone_missing"] } }}
+      actions={{
+        save: async () => ({ ok: false, error: "request_failed", recipient: null }),
+        reload: async () => ({ ok: true, recipient: empty }),
+      }}
+    />
+  );
+  assert.match(screen.getByText("SMS preference").textContent ?? "", /SMS preference/);
+  assert.match(screen.getByText("No mobile number is on file.").textContent ?? "", /mobile number/);
+  assert.equal(screen.queryByText("The phone number is not verified."), null);
+  assert.equal(screen.queryByText("STOP/suppression state is unknown."), null);
 });
 
 test("saving waits for confirmation and a conflict reloads the saved address", async () => {

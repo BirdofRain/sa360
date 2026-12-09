@@ -33,7 +33,7 @@ export type RecipientSnapshot = {
   recipientEmailVerifiedAt: string | null;
   enabled: boolean;
   revision: number;
-  sms: GhlLeadSmsSnapshot;
+  sms: GhlLeadSmsSnapshot | null;
 };
 
 export type GhlLeadSmsSnapshot = {
@@ -206,7 +206,7 @@ export function parseRecipientSnapshot(value: unknown, clientAccountId: string):
   if (row.recipientVerified && (!recipientEmail || !verifiedAt)) return null;
   if (!row.recipientVerified && row.enabled) return null;
   if ((recipientEmail || row.recipientVerified || row.enabled) && revision < 1) return null;
-  const sms = parseGhlLeadSmsSnapshot(row.sms) ?? emptyGhlLeadSmsSnapshot();
+  const sms = parseGhlLeadSmsSnapshot(row.sms);
   return {
     clientAccountId,
     recipientEmail,

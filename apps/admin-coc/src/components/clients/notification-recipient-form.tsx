@@ -143,6 +143,7 @@ export function NotificationRecipientForm({
   const loading = phase === "loading";
   const busy = saving || loading;
   const retryable = errorCode !== null && isRetryableNotificationError(errorCode);
+  const sms = confirmed.sms;
 
   async function commit(rawEmail: string) {
     if (pendingRef.current) return;
@@ -261,52 +262,58 @@ export function NotificationRecipientForm({
           location. This section shows recipient readiness only. It does not show or change production-wide sending
           switches, and opening this page never sends a text.
         </p>
-        <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
-          <div>
-            <dt className="text-xs font-medium text-slate-500">Recipient</dt>
-            <dd className="mt-1 font-mono text-slate-900">{confirmed.sms.recipientPhoneMasked ?? "None on file"}</dd>
+        {sms ? (
+          <>
+            <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <dt className="text-xs font-medium text-slate-500">Recipient</dt>
+                <dd className="mt-1 font-mono text-slate-900">{sms.recipientPhoneMasked ?? "None on file"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-slate-500">Verification</dt>
+                <dd className="mt-1 text-slate-900">
+                  {sms.phoneVerified ? `Verified ${formatVerifiedAt(sms.phoneVerifiedAt) ?? ""}`.trim() : "Not verified"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-slate-500">GHL consent</dt>
+                <dd className="mt-1 text-slate-900">{smsConsentLabel(sms)}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-slate-500">SMS preference</dt>
+                <dd className="mt-1 text-slate-900">{sms.smsEnabled ? "On" : "Off"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-slate-500">STOP / suppression</dt>
+                <dd className="mt-1 text-slate-900">{smsSuppressionLabel(sms)}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-slate-500">Pending confirmation link</dt>
+                <dd className="mt-1 text-slate-900">{yesNo(sms.linkOutstanding)}</dd>
+              </div>
+            </dl>
+            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
+              <p className="font-medium text-slate-900">
+                Recipient readiness: {sms.ready ? "Ready for a later approved GHL SMS test" : "Not ready"}
+              </p>
+              {sms.blockers.length > 0 ? (
+                <ul className="mt-2 list-disc space-y-1 pl-5 text-slate-700">
+                  {sms.blockers.map((blocker) => (
+                    <li key={blocker}>{smsBlockerLabel(blocker)}</li>
+                  ))}
+                </ul>
+              ) : null}
+              <p className="mt-2 text-xs text-slate-600">
+                Required consent version: <span className="font-mono">{sms.requiredConsentVersion}</span>. Prior
+                external-webhook SMS consent is preserved and reported as a blocker.
+              </p>
+            </div>
+          </>
+        ) : (
+          <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm font-medium text-slate-900">
+            SMS readiness unavailable.
           </div>
-          <div>
-            <dt className="text-xs font-medium text-slate-500">Verification</dt>
-            <dd className="mt-1 text-slate-900">
-              {confirmed.sms.phoneVerified
-                ? `Verified ${formatVerifiedAt(confirmed.sms.phoneVerifiedAt) ?? ""}`.trim()
-                : "Not verified"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs font-medium text-slate-500">GHL consent</dt>
-            <dd className="mt-1 text-slate-900">{smsConsentLabel(confirmed.sms)}</dd>
-          </div>
-          <div>
-            <dt className="text-xs font-medium text-slate-500">SMS preference</dt>
-            <dd className="mt-1 text-slate-900">{confirmed.sms.smsEnabled ? "On" : "Off"}</dd>
-          </div>
-          <div>
-            <dt className="text-xs font-medium text-slate-500">STOP / suppression</dt>
-            <dd className="mt-1 text-slate-900">{smsSuppressionLabel(confirmed.sms)}</dd>
-          </div>
-          <div>
-            <dt className="text-xs font-medium text-slate-500">Pending confirmation link</dt>
-            <dd className="mt-1 text-slate-900">{yesNo(confirmed.sms.linkOutstanding)}</dd>
-          </div>
-        </dl>
-        <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
-          <p className="font-medium text-slate-900">
-            Recipient readiness: {confirmed.sms.ready ? "Ready for a later approved GHL SMS test" : "Not ready"}
-          </p>
-          {confirmed.sms.blockers.length > 0 ? (
-            <ul className="mt-2 list-disc space-y-1 pl-5 text-slate-700">
-              {confirmed.sms.blockers.map((blocker) => (
-                <li key={blocker}>{smsBlockerLabel(blocker)}</li>
-              ))}
-            </ul>
-          ) : null}
-          <p className="mt-2 text-xs text-slate-600">
-            Required consent version: <span className="font-mono">{confirmed.sms.requiredConsentVersion}</span>.
-            Prior external-webhook SMS consent is preserved and reported as a blocker.
-          </p>
-        </div>
+        )}
         <div className="mt-3">
           <Link
             href={`/team-workspace/${encodeURIComponent(clientAccountId)}?guide=delivery_notifications`}

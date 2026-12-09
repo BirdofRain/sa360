@@ -92,7 +92,7 @@ test("preference and recipient snapshots drop a mailbox from the workspace shape
   })).includes("recipientEmail"), false);
 });
 
-test("the recipient snapshot keeps one normalized address and its revision", () => {
+test("the recipient snapshot keeps one normalized address and marks omitted SMS unavailable", () => {
   assert.deepEqual(parseRecipientSnapshot({
     ok: true,
     clientAccountId: "alex_gross",
@@ -109,8 +109,56 @@ test("the recipient snapshot keeps one normalized address and its revision", () 
     recipientEmailVerifiedAt: null,
     enabled: false,
     revision: 0,
-    sms: emptyGhlLeadSmsSnapshot(),
+    sms: null,
   });
+});
+
+test("a malformed SMS readiness payload does not discard the email recipient", () => {
+  assert.deepEqual(parseRecipientSnapshot({
+    ok: true,
+    clientAccountId: "alex_gross",
+    recipientEmail: "owner@example.com",
+    recipientVerified: true,
+    recipientEmailVerifiedAt: "2026-11-09T18:00:00.000Z",
+    enabled: false,
+    revision: 1,
+    channel: "email",
+    sms: { event: "ghl_lead_received", blockers: "not-an-array" },
+  }, "alex_gross"), {
+    clientAccountId: "alex_gross",
+    recipientEmail: "owner@example.com",
+    recipientVerified: true,
+    recipientEmailVerifiedAt: "2026-11-09T18:00:00.000Z",
+    enabled: false,
+    revision: 1,
+    sms: null,
+  });
+});
+
+test("a valid empty SMS enrollment preserves explicit API blockers", () => {
+  const parsed = parseRecipientSnapshot({
+    ok: true,
+    clientAccountId: "alex_gross",
+    recipientEmail: null,
+    recipientVerified: false,
+    recipientEmailVerifiedAt: null,
+    enabled: false,
+    revision: 0,
+    channel: "email",
+    sms: emptyGhlLeadSmsSnapshot(),
+  }, "alex_gross");
+  assert.deepEqual(parsed?.sms, emptyGhlLeadSmsSnapshot());
+  assert.deepEqual(parsed?.sms?.blockers, [
+    "phone_missing",
+    "phone_not_verified",
+    "ghl_consent_not_recorded",
+    "handset_not_proven",
+    "sms_preference_off",
+    "stop_state_unknown",
+  ]);
+});
+
+test("recipient snapshots reject invalid email scope and shape", () => {
   assert.equal(parseRecipientSnapshot({
     ok: true,
     clientAccountId: "alex_gross",

@@ -6,71 +6,40 @@ import { useState, useTransition } from "react";
 
 import { probeGhlConnectionAction } from "@/app/actions/ghl-connections";
 import { GhlConfigDiscoveryPanel } from "@/components/dashboard/ghl-config-discovery-panel";
+import { GhlDestinationReadinessCard } from "@/components/clients/ghl-destination-readiness-card";
 import { SourceFieldMappingSection } from "@/components/clients/source-field-mapping-section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import type { ClientCutoverDeliveryPaths } from "@/lib/clients/cutover-readiness-types";
 import type { ClientDeliveryConfigSummary } from "@/lib/clients/delivery-config-types";
 import {
   ghlConnectionStatusBadgeClass,
   ghlConnectionStatusLabel,
 } from "@/lib/ghl-connections/ghl-connection-display";
-import {
-  readinessStatusBadgeClass,
-  readinessStatusLabel,
-} from "@/lib/delivery-readiness/delivery-readiness-display";
 import { cn } from "@/lib/utils";
-
-function RecoveryBanner({ summary }: { summary: ClientDeliveryConfigSummary }) {
-  if (summary.issueCodes.includes("oauth_revoked")) {
-    return (
-      <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-        OAuth connection is revoked.{" "}
-        <Link href="/ghl-connections" className="font-medium underline">
-          Reconnect the GHL location
-        </Link>
-        .
-      </p>
-    );
-  }
-  if (summary.issueCodes.includes("location_unlinked") || !summary.locationId) {
-    return (
-      <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-        This GHL location is not linked to this client.{" "}
-        <Link href="/ghl-connections" className="font-medium underline">
-          Connect or link GHL location
-        </Link>
-        .
-      </p>
-    );
-  }
-  if (summary.issueCodes.includes("probe_required")) {
-    return (
-      <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-        Run a probe before discovering configuration.
-      </p>
-    );
-  }
-  if (summary.locationMismatch) {
-    return (
-      <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-        The requested location does not match the saved client destination record.
-      </p>
-    );
-  }
-  return null;
-}
+import { savedFieldIds } from "@/lib/clients/onboarding/ghl-field-coverage";
+import type { GhlDiscoveredCustomField } from "@/lib/ghl-config/types";
 
 export function ClientDeliveryConfigPanel({
   initialSummary,
+  deliveryPaths,
 }: {
   initialSummary: ClientDeliveryConfigSummary;
+  deliveryPaths?: ClientCutoverDeliveryPaths | null;
 }) {
   const router = useRouter();
   const [summary, setSummary] = useState(initialSummary);
+  const [renderedSummary, setRenderedSummary] = useState(initialSummary);
+  if (renderedSummary !== initialSummary) {
+    setRenderedSummary(initialSummary);
+    setSummary(initialSummary);
+  }
+  const [mappingRevision, setMappingRevision] = useState(0);
+  const [discoveredFields, setDiscoveredFields] = useState<GhlDiscoveredCustomField[]>([]);
+  const savedFieldCount = Object.keys(savedFieldIds(summary.ghlDestination?.sourceAttributeFieldMapJson)).length;
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const conn = summary.connection;
-  const readiness = summary.destinationReadiness;
 
   function probeConnection() {
     if (!conn?.id) return;
@@ -91,8 +60,6 @@ export function ClientDeliveryConfigPanel({
 
   return (
     <div className="space-y-4">
-      <RecoveryBanner summary={summary} />
-
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_0_rgba(15,23,42,0.04)]">
         <h2 className="text-sm font-semibold text-slate-900">Client and location identity</h2>
         <dl className="mt-3 grid gap-2 text-sm md:grid-cols-2">
@@ -152,6 +119,8 @@ export function ClientDeliveryConfigPanel({
         ) : null}
       </section>
 
+      <GhlDestinationReadinessCard summary={summary} deliveryPaths={deliveryPaths} />
+
       {summary.locationId ? (
         <>
           <GhlConfigDiscoveryPanel
@@ -160,8 +129,10 @@ export function ClientDeliveryConfigPanel({
             locationId={summary.locationId}
             locationName={summary.locationName}
             destination={summary.ghlDestination}
-            destinationReadiness={readiness}
+            destinationReadiness={summary.destinationReadiness}
+            onDiscovered={setDiscoveredFields}
             onSaved={({ ghlDestination, destinationReadiness }) => {
+              setMappingRevision((revision) => revision + 1);
               setSummary((prev) => ({
                 ...prev,
                 ghlDestination,
@@ -170,58 +141,25 @@ export function ClientDeliveryConfigPanel({
               router.refresh();
             }}
           />
-          <SourceFieldMappingSection
-            clientAccountId={summary.clientAccountId}
-            locationId={summary.locationId}
-            ghlDestination={summary.ghlDestination}
-            discoveredCustomFields={[]}
-            onSaved={(ghlDestination) => {
-              setSummary((prev) => ({ ...prev, ghlDestination }));
-              router.refresh();
-            }}
-          />
+          <details className="rounded-lg border p-3 text-sm">
+            <summary className="cursor-pointer font-medium">Survey field mappings ({savedFieldCount} saved)</summary>
+            {discoveredFields.length > 0 ? (
+              <SourceFieldMappingSection
+                key={mappingRevision}
+                clientAccountId={summary.clientAccountId}
+                locationId={summary.locationId}
+                ghlDestination={summary.ghlDestination}
+                discoveredCustomFields={discoveredFields}
+                onSaved={(ghlDestination) => {
+                  setSummary((prev) => ({ ...prev, ghlDestination }));
+                  router.refresh();
+                }}
+              />
+            ) : (
+              <p className="mt-2 text-xs text-muted-foreground">Discover GHL config to review available contact fields.</p>
+            )}
+          </details>
         </>
-      ) : null}
-
-      {readiness ? (
-        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_0_rgba(15,23,42,0.04)]">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold text-slate-900">Destination readiness</h2>
-            <Badge
-              variant="outline"
-              className={cn("w-fit", readinessStatusBadgeClass(readiness.readinessStatus))}
-            >
-              {readinessStatusLabel(readiness.readinessStatus)}
-            </Badge>
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            GHL destination configuration only. Legacy master-source routing rules are a separate cutover check and
-            are not part of this checklist.
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">{readiness.recommendedNextAction}</p>
-          <ul className="mt-3 space-y-1 text-sm">
-            {readiness.checklist.map((item) => (
-              <li key={item.key} className="flex items-start gap-2">
-                <span className={item.complete ? "text-emerald-700" : "text-amber-800"}>
-                  {item.complete ? "✓" : "○"}
-                </span>
-                <span>
-                  {item.label}
-                  {item.detail ? (
-                    <span className="ml-1 text-xs text-muted-foreground">({item.detail})</span>
-                  ) : null}
-                </span>
-              </li>
-            ))}
-          </ul>
-          {readiness.blockers.length > 0 ? (
-            <ul className="mt-3 list-inside list-disc text-xs text-amber-900">
-              {readiness.blockers.map((b) => (
-                <li key={b}>{b}</li>
-              ))}
-            </ul>
-          ) : null}
-        </section>
       ) : null}
 
       {error ? (

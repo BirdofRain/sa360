@@ -5,6 +5,7 @@ import {
 import { findClientAccountById } from "../repositories/client-account.repository.js";
 import { findCompanySheetsDestinationByClient } from "../repositories/company-sheets-destination.repository.js";
 import { listCampaignRoutingRules } from "../repositories/campaign-routing-rule.repository.js";
+import { listSourceFunnelsForClient } from "../repositories/source-funnel.repository.js";
 import type { ClientGhlDestinationDto } from "./client-onboarding.present.js";
 import type { DestinationReadinessAssessment } from "./destination-readiness.service.js";
 import {
@@ -49,6 +50,33 @@ export type ClientCutoverOverallStatus =
   | "ready_for_live_review"
   | "blocked";
 
+/**
+ * Whether the legacy master-source checklist (routing rules, approvals, the
+ * SA360_DIRECT_DELIVERY_ALLOWED_* allowlist, bulk live canary) describes how
+ * this client is delivered.
+ * - applies: an active routing rule maps a master source to this client.
+ * - not_applicable: no such rule, and the client is on confirmed-source-association
+ *   GHL delivery or Company Sheets campaign delivery.
+ * - unknown: no delivery model is recorded. Zero active rules alone does not
+ *   show which model applies.
+ */
+export type LegacyDeliveryApplicability = "applies" | "not_applicable" | "unknown";
+
+export type ClientCutoverLegacyDelivery = {
+  applicability: LegacyDeliveryApplicability;
+  reason: string;
+};
+
+/**
+ * Delivery paths that do not read the legacy allowlist, as selected by saved
+ * configuration. Authorization to deliver live is separate and is reported on
+ * the delivery-config summary (`liveAuthorized`). Reading this changes nothing.
+ */
+export type ClientCutoverDeliveryPaths = {
+  ghlAssociation: { selected: boolean };
+  companySheets: { selected: boolean };
+};
+
 export type ClientCutoverReadinessReport = {
   clientAccountId: string;
   clientDisplayName: string;
@@ -59,6 +87,8 @@ export type ClientCutoverReadinessReport = {
   blockers: string[];
   warnings: string[];
   manualNextSteps: string[];
+  legacyDelivery: ClientCutoverLegacyDelivery;
+  deliveryPaths: ClientCutoverDeliveryPaths;
 };
 
 export type ClientCutoverReadinessInput = {
@@ -78,8 +108,10 @@ export type ClientCutoverReadinessInput = {
   /** True when this client/location pair is on the live delivery allowlist. */
   destinationAllowlisted: boolean;
   /**
-   * Saved GHL destination authorizes confirmed-source-association delivery.
-   * Used only to describe this report. It does not authorize a write.
+   * Client is on confirmed-source-association GHL delivery: the saved destination
+   * is authorized live, or the client owns a confirmed source association and a
+   * saved destination at this location. Used only to describe this report. It
+   * does not authorize a write.
    */
   ongoingGhlAssociationDelivery?: boolean;
   /**
@@ -139,13 +171,45 @@ export function readClientControlledDeliveryPaths(input: {
   } | null;
   locationId: string | null;
   companySheetsCampaignDispatchEnabled: boolean;
+  /** The client owns at least one confirmed source association. */
+  confirmedSourceAssociation?: boolean;
 }): {
   ongoingGhlAssociationDelivery: boolean;
   companySheetsCampaignDelivery: boolean;
 } {
+  const savedLocation = input.locationId?.trim() ?? "";
+  const destinationSavedAtLocation =
+    Boolean(input.ghlDestination) &&
+    savedLocation.length > 0 &&
+    input.ghlDestination?.destinationSubaccountIdGhl.trim() === savedLocation;
   return {
-    ongoingGhlAssociationDelivery: isPersistedLiveDestination(input.ghlDestination, input.locationId),
+    ongoingGhlAssociationDelivery:
+      isPersistedLiveDestination(input.ghlDestination, input.locationId) ||
+      (input.confirmedSourceAssociation === true && destinationSavedAtLocation),
     companySheetsCampaignDelivery: input.companySheetsCampaignDispatchEnabled === true,
+  };
+}
+
+function legacyDeliveryClassification(input: ClientCutoverReadinessInput): ClientCutoverLegacyDelivery {
+  const hasMasterRule = input.routingRules.some(
+    (rule) => rule.active && Boolean(trimmed(rule.masterClientAccountId))
+  );
+  if (hasMasterRule) {
+    return {
+      applicability: "applies",
+      reason: "An active routing rule maps a master source to this client.",
+    };
+  }
+  if (usesClientControlledDelivery(input)) {
+    return {
+      applicability: "not_applicable",
+      reason: `This client uses ${clientControlledPathLabel(input)}. Legacy master-source routing, the legacy allowlist, and bulk live canary are not part of that path.`,
+    };
+  }
+  return {
+    applicability: "unknown",
+    reason:
+      "No delivery model is recorded for this client. Zero active routing rules does not show which model applies.",
   };
 }
 
@@ -467,9 +531,12 @@ export function buildClientCutoverReadinessReport(
     warnings.push(LEGACY_ALLOWLIST_CLIENT_WARNING);
   }
 
-  manualNextSteps.push(
-    "Run a live canary for one test lead from the Direct Delivery Demo page (manual operator step)."
-  );
+  const legacyDelivery = legacyDeliveryClassification(input);
+  if (legacyDelivery.applicability === "applies") {
+    manualNextSteps.push(
+      "Run a live canary for one test lead from the Direct Delivery Demo page (manual operator step)."
+    );
+  }
 
   const configReady =
     blockers.length === 0 &&
@@ -507,6 +574,11 @@ export function buildClientCutoverReadinessReport(
     blockers,
     warnings,
     manualNextSteps,
+    legacyDelivery,
+    deliveryPaths: {
+      ghlAssociation: { selected: input.ongoingGhlAssociationDelivery === true },
+      companySheets: { selected: input.companySheetsCampaignDelivery === true },
+    },
   };
 }
 
@@ -527,10 +599,14 @@ export async function getClientCutoverReadiness(
     client.ghlDestination?.destinationSubaccountIdGhl ??
     null;
   const sheetsDestination = await findCompanySheetsDestinationByClient(client.clientAccountId);
+  const confirmedSourceAssociation = (await listSourceFunnelsForClient(client.clientAccountId)).some(
+    (funnel) => funnel.associationStatus === "confirmed" && funnel.originClientAccountId === client.clientAccountId
+  );
   const controlledPaths = readClientControlledDeliveryPaths({
     ghlDestination: client.ghlDestination,
     locationId,
     companySheetsCampaignDispatchEnabled: sheetsDestination?.campaignDispatchEnabled === true,
+    confirmedSourceAssociation,
   });
 
   return buildClientCutoverReadinessReport({

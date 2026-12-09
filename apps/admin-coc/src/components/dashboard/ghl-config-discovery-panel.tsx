@@ -15,6 +15,7 @@ import {
   stagesForPipeline,
 } from "@/lib/ghl-config/ghl-config-discovery-display";
 import type {
+  GhlDiscoveredCustomField,
   GhlLocationConfigDiscoveryResponse,
   GhlRequiredFieldsReport,
   Sa360FieldMappingDiscoveryReport,
@@ -95,8 +96,10 @@ type GhlConfigDiscoveryPanelProps =
         defaultAssignedUserIdGhl?: string | null;
         snapshotInstalled?: boolean;
         requiredFieldsInstalled?: boolean;
+        opportunityCreationEnabled?: boolean;
       } | null;
       destinationReadiness?: DeliveryReadinessAssessment | null;
+      onDiscovered?: (fields: GhlDiscoveredCustomField[]) => void;
       onSaved?: (result: {
         ghlDestination: NonNullable<
           import("@/lib/clients/delivery-config-types").ClientDeliveryConfigSummary["ghlDestination"]
@@ -224,6 +227,7 @@ function RequiredFieldsTable({ report }: { report: GhlRequiredFieldsReport }) {
 
 export function GhlConfigDiscoveryPanel(props: GhlConfigDiscoveryPanelProps) {
   const isDestination = props.mode === "destination";
+  const showOpportunity = !isDestination || props.destination?.opportunityCreationEnabled !== false;
   const locationId = isDestination
     ? props.locationId.trim()
     : (props.rule.destinationSubaccountIdGhl?.trim() ?? "");
@@ -245,6 +249,7 @@ export function GhlConfigDiscoveryPanel(props: GhlConfigDiscoveryPanelProps) {
 
   const [discovery, setDiscovery] = useState<GhlLocationConfigDiscoveryResponse | null>(null);
   const [selection, setSelection] = useState<SelectionState>(() => initialSelection);
+  const [destinationSaved, setDestinationSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedRule, setSavedRule] = useState<RoutingRuleWithReadinessItem | null>(null);
   const [savedDestinationReadiness, setSavedDestinationReadiness] =
@@ -276,14 +281,20 @@ export function GhlConfigDiscoveryPanel(props: GhlConfigDiscoveryPanelProps) {
       return;
     }
     setError(null);
+    setDestinationSaved(false);
     startTransition(async () => {
       const res = await discoverGhlLocationConfigAction(locationId, refresh);
       if (!res.ok) {
         setError(res.error);
+        if (isDestination) {
+          setDiscovery(null);
+          props.onDiscovered?.([]);
+        }
         return;
       }
       setDiscovery(res.discovery);
-      if (res.discovery.pipelines.length === 0) {
+      if (isDestination) props.onDiscovered?.(res.discovery.customFields);
+      if (showOpportunity && res.discovery.pipelines.length === 0) {
         setError("No pipelines were returned by GHL.");
       }
       setOptionMap((prev) =>
@@ -307,6 +318,7 @@ export function GhlConfigDiscoveryPanel(props: GhlConfigDiscoveryPanelProps) {
       return;
     }
     setError(null);
+    setDestinationSaved(false);
     startTransition(async () => {
       const body = {
         locationId,
@@ -314,12 +326,14 @@ export function GhlConfigDiscoveryPanel(props: GhlConfigDiscoveryPanelProps) {
         destinationPipelineStageIdGhl: selection.stageId || null,
         destinationWorkflowIdGhl: selection.workflowId || null,
         defaultAssignedUserIdGhl: selection.userId || null,
-        snapshotInstalled: selection.snapshotInstalled,
-        requiredFieldsInstalled: selection.requiredFieldsInstalled,
-        customFieldStampRequired: selection.customFieldStampRequired,
-        sa360CustomFieldIdMapJson: discovery?.sa360FieldMapping.discoveredMap,
-        sa360CustomFieldOptionMapJson: optionMap,
-        discoveryCustomFields: discovery?.customFields,
+        ...(!isDestination && {
+          snapshotInstalled: selection.snapshotInstalled,
+          requiredFieldsInstalled: selection.requiredFieldsInstalled,
+          customFieldStampRequired: selection.customFieldStampRequired,
+          sa360CustomFieldIdMapJson: discovery?.sa360FieldMapping.discoveredMap,
+          sa360CustomFieldOptionMapJson: optionMap,
+          discoveryCustomFields: discovery?.customFields,
+        }),
       };
       if (isDestination) {
         const res = await saveClientGhlConfigAction(props.clientAccountId, body);
@@ -329,6 +343,7 @@ export function GhlConfigDiscoveryPanel(props: GhlConfigDiscoveryPanelProps) {
         }
         if (res.ghlDestination) {
           setSelection(selectionFromDestination(res.ghlDestination));
+          setDestinationSaved(true);
         }
         if (res.destinationReadiness) {
           setSavedDestinationReadiness(res.destinationReadiness);
@@ -368,11 +383,11 @@ export function GhlConfigDiscoveryPanel(props: GhlConfigDiscoveryPanelProps) {
   return (
     <section className="space-y-3 rounded-lg border border-border bg-muted/20 p-3">
       <div>
-        <h3 className="text-sm font-semibold">GHL config discovery</h3>
+        <h3 className="text-sm font-semibold">{isDestination ? "GoHighLevel destination" : "GHL config discovery"}</h3>
         <p className="text-xs text-muted-foreground">
-          Read-only discovery from connected OAuth location. SA360 field mappings are saved on the
-          client destination and shared by all routing rules for this client/location — no GHL
-          writes or live delivery.
+          {isDestination
+            ? "SA360 assigns survey answers to matching contact fields in this location."
+            : "Read-only discovery from the connected GoHighLevel location."}
         </p>
       </div>
 
@@ -387,7 +402,7 @@ export function GhlConfigDiscoveryPanel(props: GhlConfigDiscoveryPanelProps) {
       </div>
 
       <Button type="button" size="sm" variant="secondary" disabled={pending || !locationId} onClick={() => discover(true)}>
-        {pending ? "Discovering…" : discovery ? "Refresh GHL config" : "Discover GHL config"}
+        {pending ? "Working…" : discovery ? "Refresh GHL config" : "Discover GHL config"}
       </Button>
 
       {discovery?.errors.length ? (
@@ -400,41 +415,45 @@ export function GhlConfigDiscoveryPanel(props: GhlConfigDiscoveryPanelProps) {
 
       {discovery ? (
         <div className="grid gap-3">
-          <div className="grid gap-2">
-            <Label htmlFor="ghl-pipeline">Pipeline</Label>
-            <select
-              id="ghl-pipeline"
-              className={selectClass}
-              value={selection.pipelineId}
-              onChange={(e) =>
-                setSelection({ ...selection, pipelineId: e.target.value, stageId: "" })
-              }
-            >
-              <option value="">— Select pipeline —</option>
-              {discovery.pipelines.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="ghl-stage">New Lead stage</Label>
-            <select
-              id="ghl-stage"
-              className={selectClass}
-              value={selection.stageId}
-              disabled={!selection.pipelineId}
-              onChange={(e) => setSelection({ ...selection, stageId: e.target.value })}
-            >
-              <option value="">— Select stage —</option>
-              {stages.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          {showOpportunity ? (
+            <>
+              <div className="grid gap-2">
+                <Label htmlFor="ghl-pipeline">Pipeline</Label>
+                <select
+                  id="ghl-pipeline"
+                  className={selectClass}
+                  value={selection.pipelineId}
+                  onChange={(e) =>
+                    setSelection({ ...selection, pipelineId: e.target.value, stageId: "" })
+                  }
+                >
+                  <option value="">— Select pipeline —</option>
+                  {discovery.pipelines.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="ghl-stage">New Lead stage</Label>
+                <select
+                  id="ghl-stage"
+                  className={selectClass}
+                  value={selection.stageId}
+                  disabled={!selection.pipelineId}
+                  onChange={(e) => setSelection({ ...selection, stageId: e.target.value })}
+                >
+                  <option value="">— Select stage —</option>
+                  {stages.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          ) : null}
           <div className="grid gap-2">
             <Label htmlFor="ghl-workflow">First-touch workflow</Label>
             <select
@@ -470,7 +489,7 @@ export function GhlConfigDiscoveryPanel(props: GhlConfigDiscoveryPanelProps) {
             </select>
           </div>
 
-          <div className="space-y-2">
+          {!isDestination ? <div className="space-y-2">
             <Label>SA360 core field mapping (logical → GHL ID)</Label>
             <Sa360CoreFieldMappingTable
               mapping={discovery.sa360FieldMapping}
@@ -529,9 +548,9 @@ export function GhlConfigDiscoveryPanel(props: GhlConfigDiscoveryPanelProps) {
                 ))}
               </ul>
             ) : null}
-          </div>
+          </div> : null}
 
-          {(pipelineName || workflowName) && (
+          {!isDestination && (pipelineName || workflowName) && (
             <p className="text-xs text-muted-foreground">
               Selected: {pipelineName ?? selection.pipelineId}
               {stageName ? ` → ${stageName}` : ""}
@@ -542,11 +561,14 @@ export function GhlConfigDiscoveryPanel(props: GhlConfigDiscoveryPanelProps) {
         </div>
       ) : null}
 
-      <Button type="button" size="sm" disabled={pending || !locationId} onClick={saveGhlConfig}>
-        {pending ? "Saving…" : isDestination ? "Save destination config" : "Save delivery config"}
-      </Button>
+      {(!isDestination || discovery) ? (
+        <Button type="button" size="sm" disabled={pending || !locationId} onClick={saveGhlConfig}>
+          {isDestination ? "Save destination config" : "Save delivery config"}
+        </Button>
+      ) : null}
+      {destinationSaved ? <p role="status" className="text-xs text-muted-foreground">Destination saved.</p> : null}
 
-      {displayReadiness ? (
+      {!isDestination && displayReadiness ? (
         <div className="space-y-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-muted-foreground">Readiness after save:</span>

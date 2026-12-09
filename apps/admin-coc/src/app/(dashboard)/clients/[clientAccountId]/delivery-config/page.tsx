@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { ClientCutoverReadinessPanel } from "@/components/clients/client-cutover-readiness-panel";
 import { ClientDeliveryConfigPanel } from "@/components/clients/client-delivery-config-panel";
+import { LegacyDeliveryDiagnostics } from "@/components/clients/legacy-delivery-diagnostics";
 import { WarningBanner } from "@/components/dashboard/warning-banner";
 import {
   fetchAdminClientCutoverReadiness,
@@ -64,15 +64,12 @@ export default async function ClientDeliveryConfigPage({
         <h1 className="mt-1 text-2xl font-semibold tracking-tight">GHL destination configuration</h1>
         <p className="font-mono text-sm text-muted-foreground">{data.clientAccountId}</p>
         <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
-          GHL destination configuration readiness is the checklist in the configuration panel. The report below it is
-          legacy master-source cutover readiness. Its routing-rule check applies to that delivery model and is not a
-          GHL connection, workflow mapping, or Company Sheets requirement.
+          Shows whether this client&apos;s GoHighLevel destination is configured and what needs attention. Authorization
+          to deliver live is reported separately and is not changed from this page.
         </p>
       </div>
-      <ClientDeliveryConfigPanel initialSummary={data} />
-      {cutoverReport ? (
-        <ClientCutoverReadinessPanel report={cutoverReport} quickLinks={false} />
-      ) : null}
+      <ClientDeliveryConfigPanel initialSummary={data} deliveryPaths={cutoverReport?.deliveryPaths} />
+      {cutoverReport ? <LegacyDeliveryDiagnostics report={cutoverReport} /> : null}
     </div>
   );
 }

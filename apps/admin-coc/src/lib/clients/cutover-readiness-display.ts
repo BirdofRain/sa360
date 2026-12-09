@@ -1,4 +1,6 @@
 import type {
+  ClientCutoverDeliveryPaths,
+  ClientCutoverLegacyDelivery,
   ClientCutoverOverallStatus,
   ClientCutoverReadinessReport,
   CutoverChecklistItem,
@@ -117,7 +119,27 @@ export function normalizeCutoverReadinessReport(
     blockers: safeStringList(raw.blockers),
     warnings: safeStringList(raw.warnings),
     manualNextSteps: safeStringList(raw.manualNextSteps),
+    legacyDelivery: normalizeLegacyDelivery(raw.legacyDelivery),
+    deliveryPaths: normalizeDeliveryPaths(raw.deliveryPaths),
   };
+}
+
+function normalizeLegacyDelivery(value: unknown): ClientCutoverLegacyDelivery | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const raw = value as Record<string, unknown>;
+  const applicability = raw.applicability;
+  if (applicability !== "applies" && applicability !== "not_applicable" && applicability !== "unknown") {
+    return undefined;
+  }
+  return { applicability, reason: safeString(raw.reason) };
+}
+
+function normalizeDeliveryPaths(value: unknown): ClientCutoverDeliveryPaths | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const raw = value as Record<string, unknown>;
+  const selected = (path: unknown) =>
+    Boolean(path && typeof path === "object" && (path as Record<string, unknown>).selected === true);
+  return { ghlAssociation: { selected: selected(raw.ghlAssociation) }, companySheets: { selected: selected(raw.companySheets) } };
 }
 
 export function countSectionProgress(section: CutoverReadinessSection): {
@@ -133,16 +155,28 @@ export function countSectionProgress(section: CutoverReadinessSection): {
 /**
  * Whether the legacy routing-rule checklist applies to this client.
  * An active rule whose master source is mapped is legacy master-source routing.
- * Zero rules, inactive-only rules, or an unreadable checklist are unknown.
- * Unknown does not mean routing is unnecessary.
+ * A client on confirmed-source-association GHL delivery or Company Sheets
+ * campaign delivery with no such rule is not applicable. Zero rules,
+ * inactive-only rules, or an unreadable checklist are unknown. Unknown does not
+ * mean routing is unnecessary.
  */
-export type LegacyRoutingApplicability = "legacy_master_source" | "unknown";
+export type LegacyRoutingApplicability = "legacy_master_source" | "not_applicable" | "unknown";
 
 const ACTIVE_RULE_DETAIL = /^(\d+) active of (\d+) total$/;
 
+/**
+ * The API classifies applicability from the saved delivery model. A payload
+ * from an older API has no classification, so fall back to the routing-rule
+ * checklist, which can only confirm the legacy model, never rule it out.
+ */
 export function legacyMasterRoutingApplicability(
-  report: Pick<ClientCutoverReadinessReport, "sections">
+  report: Pick<ClientCutoverReadinessReport, "sections"> & Partial<Pick<ClientCutoverReadinessReport, "legacyDelivery">>
 ): LegacyRoutingApplicability {
+  if (report.legacyDelivery) {
+    return report.legacyDelivery.applicability === "applies"
+      ? "legacy_master_source"
+      : report.legacyDelivery.applicability;
+  }
   const section = report.sections.find((item) => item.key === "routing_rules");
   if (!section) return "unknown";
   const active = section.items.find((item) => item.key === "active_rule_exists");
@@ -162,11 +196,22 @@ export function legacyMasterRoutingApplicability(
 }
 
 export function legacyRoutingApplicabilityLabel(applicability: LegacyRoutingApplicability): string {
-  return applicability === "legacy_master_source" ? "Applies to legacy master-source routing" : "Unknown";
+  switch (applicability) {
+    case "legacy_master_source":
+      return "Applies to legacy master-source routing";
+    case "not_applicable":
+      return "Not applicable to this client's delivery path";
+    default:
+      return "Unknown";
+  }
 }
 
 export function isGhlDestinationBlocker(blocker: string): boolean {
   return blocker.startsWith("GHL destination is not configured") || blocker.startsWith("Destination:");
+}
+
+export function isGhlDestinationWarning(warning: string): boolean {
+  return warning.startsWith("Destination:");
 }
 
 export function isLegacyRoutingRuleBlocker(blocker: string): boolean {

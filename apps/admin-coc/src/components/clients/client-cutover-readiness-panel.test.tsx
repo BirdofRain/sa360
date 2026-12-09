@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import React from "react";
 
 import type { ClientCutoverReadinessReport, CutoverReadinessSection } from "@/lib/clients/cutover-readiness-types";
@@ -60,12 +60,12 @@ function report(overrides: Partial<ClientCutoverReadinessReport> = {}): ClientCu
 }
 
 test("Morgan with a configured GHL destination and zero routing rules keeps the checks separate", () => {
-  render(<ClientCutoverReadinessPanel report={report()} quickLinks={false} />);
+  const { container } = render(<ClientCutoverReadinessPanel report={report()} quickLinks={false} />);
   assert.match(screen.getByRole("heading", { name: "Legacy / master-routed cutover readiness" }).textContent ?? "", /Legacy/);
-  const destination = screen.getByTestId("ghl-destination-configuration-readiness");
-  assert.match(destination.textContent ?? "", /OAuth connected/);
-  assert.match(destination.textContent ?? "", /No GHL destination configuration blockers/);
-  assert.equal(destination.textContent?.includes("No active routing rule"), false);
+  assert.equal(screen.queryByTestId("ghl-destination-configuration-readiness"), null);
+  assert.equal(screen.queryByText("OAuth connected"), null);
+  assert.equal(screen.queryByText("Not ready"), null, "unknown applicability shows no cutover status badge");
+  assert.equal(container.textContent?.includes("GHL destination configuration readiness"), false);
   const routing = screen.getByTestId("legacy-routing-applicability");
   assert.match(routing.textContent ?? "", /Unknown/);
   assert.match(routing.textContent ?? "", /not a GHL setup requirement/);
@@ -122,6 +122,10 @@ test("the environment section is labeled as a legacy allowlist and does not ask 
         clientAccountId: "ongoing_client",
         clientDisplayName: "Ongoing Client",
         overallStatus: "ready_for_live_review",
+        legacyDelivery: {
+          applicability: "not_applicable",
+          reason: "This client uses confirmed-source-association GHL delivery.",
+        },
         sections: [
           section("ghl_destination", "GHL destination", [
             { key: "oauth_connected", label: "OAuth connected", complete: true },
@@ -149,7 +153,8 @@ test("the environment section is labeled as a legacy allowlist and does not ask 
       })}
     />
   );
-  assert.equal(screen.getByText("Ready for live review").textContent, "Ready for live review");
+  assert.equal(screen.queryByText("Ready for live review"), null, "a not-applicable client shows no legacy status badge");
+  assert.match(screen.getByTestId("legacy-routing-applicability").textContent ?? "", /Not applicable to this client's delivery path/);
   assert.match(screen.getByText(/Do not add this client to those lists/).textContent ?? "", /confirmed-source-association GHL delivery/);
   assert.equal(screen.queryByText(/set SA360_DIRECT_DELIVERY_ALLOWED_CLIENT_IDS/i), null);
   assert.match(screen.getByText(/Not required for this client's confirmed-source-association GHL delivery/).textContent ?? "", /is unset/);
@@ -177,8 +182,8 @@ test("a legacy allowlist warning stays visible as a legacy approve-delivery requ
   );
 });
 
-test("an unconfigured GHL destination stays in the destination section", () => {
-  render(
+test("an unconfigured GHL destination is reported by the destination card, not the legacy panel", () => {
+  const { container } = render(
     <ClientCutoverReadinessPanel
       quickLinks={false}
       report={report({
@@ -194,16 +199,30 @@ test("an unconfigured GHL destination stays in the destination section", () => {
         ],
         blockers: [
           "GHL destination is not configured for this client.",
+          "Destination: OAuth connection is revoked.",
           "No active routing rule maps a master source to this client.",
         ],
+        warnings: ["Destination: Workflow not configured.", "Portal access is not enabled (manual go-live step)."],
       })}
     />
   );
-  const destination = screen.getByTestId("ghl-destination-configuration-readiness");
-  assert.match(destination.textContent ?? "", /GHL destination is not configured for this client/);
-  assert.match(destination.textContent ?? "", /no GHL location linked/);
+  assert.equal(screen.queryByTestId("ghl-destination-configuration-readiness"), null);
+  assert.equal(container.textContent?.includes("GHL destination is not configured"), false);
+  assert.equal(container.textContent?.includes("OAuth connection is revoked"), false);
+  assert.equal(container.textContent?.includes("Workflow not configured"), false);
+  assert.equal(container.textContent?.includes("no GHL location linked"), false);
   const routing = screen.getByTestId("legacy-routing-applicability");
   assert.match(routing.textContent ?? "", /Unknown/);
-  assert.equal(within(destination).queryByText(/No active routing rule/), null);
   assert.match(routing.textContent ?? "", /No active routing rule maps a master source/);
+  assert.match(container.textContent ?? "", /Portal access is not enabled/);
+});
+
+test("the cutover status badge appears only when the legacy model applies", () => {
+  render(
+    <ClientCutoverReadinessPanel
+      quickLinks={false}
+      report={report({ overallStatus: "ready_for_shadow", legacyDelivery: { applicability: "applies", reason: "rule" } })}
+    />
+  );
+  assert.equal(screen.getByText("Ready for shadow").textContent, "Ready for shadow");
 });

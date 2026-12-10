@@ -1,4 +1,4 @@
-import { COMPANY_SHEETS_V3_HEADER } from "@sa360/shared";
+import { COMPANY_SHEETS_V3_HEADER, companySheetsNicheTemplateForSchema } from "@sa360/shared";
 
 import { parseTrustedPortalPublicOrigin } from "./google-oauth-env.js";
 import { resolvePortalPublicBaseUrl } from "./portal-public-url.js";
@@ -137,7 +137,7 @@ export function companySheetsCampaignHeader(schemaVersion: string | null | undef
   if (schemaVersion === COMPANY_SHEETS_CAMPAIGN_SCHEMA_VERSION) return COMPANY_SHEETS_LEAD_HEADER;
   if (schemaVersion === COMPANY_SHEETS_CAMPAIGN_SCHEMA_VERSION_V2) return COMPANY_SHEETS_LEAD_HEADER_V2;
   if (schemaVersion === COMPANY_SHEETS_CAMPAIGN_SCHEMA_VERSION_V3) return COMPANY_SHEETS_V3_HEADER;
-  return null;
+  return companySheetsNicheTemplateForSchema(schemaVersion)?.header ?? null;
 }
 
 /**

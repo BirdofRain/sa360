@@ -59,3 +59,25 @@ test("niche classification does not change the shared v3 header", () => {
   assert.equal(companySheetsV3HeaderMatches([...COMPANY_SHEETS_V3_HEADER, "extra"]), true);
   assert.equal(companySheetsV3HeaderMatches(["Date"]), false);
 });
+
+import { COMPANY_SHEETS_NICHE_TEMPLATES, companySheetsNicheTemplate, companySheetsNicheTemplateForSchema } from "./company-sheets-niche-template.ts";
+
+test("each niche keeps the corresponding ordered v3 fields and delivery identity", () => {
+  for (const template of COMPANY_SHEETS_NICHE_TEMPLATES) {
+    assert.deepEqual(template.header, template.indexes.map((index) => COMPANY_SHEETS_V3_HEADER[index]));
+    assert.ok(template.header.includes("delivery_row_id"));
+    assert.ok(template.header.includes("Lead Type"));
+    assert.equal(companySheetsNicheTemplateForSchema(template.schemaVersion), template);
+    assert.equal(companySheetsNicheTemplate(template.inventoryNicheKey), template);
+  }
+  assert.equal(companySheetsNicheTemplate("MORTGAGE")?.nicheKey, "MTG");
+  assert.equal(companySheetsNicheTemplate("unknown"), null);
+  const vet = companySheetsNicheTemplate("n_veteran")!;
+  const trucker = companySheetsNicheTemplate("trucker_life")!;
+  assert.ok(vet.header.includes("Branch of Service"));
+  assert.ok(!vet.header.includes("Rig Type"));
+  assert.ok(trucker.header.includes("Rig Type"));
+  assert.ok(!trucker.header.includes("Branch of Service"));
+  const mortgage = companySheetsNicheTemplate("VET_MORTGAGE")!;
+  assert.ok(mortgage.header.includes("House Type") && mortgage.header.includes("Branch of Service"));
+});

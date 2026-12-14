@@ -91,4 +91,7 @@ Filled in as each PR lands. Each entry names the PR that introduced it and the r
 
 | # | PR | Deviation | Reason |
 | --- | --- | --- | --- |
-| _none yet_ | | | |
+| 1 | 2 | Subsequent touch is carried in the `routing` passthrough (`subsequent_touch`, `subsequent_touch_count`) rather than a second `attribution` block. | `lifecycleAttributionSchema` is strict and holds first touch only; widening it is a shared-schema change outside this lane. |
+| 2 | 2 | The submission payload is `{ lifecycle, proofEnvelope }`. Proof keys (`consent`, `landing_page_url`, `ip_address`, `user_agent`, `submitted_at`, `source_lead_id`) live only in `proofEnvelope`. | `lifecycleEventSchema` is `.strict()` at the root, while `extractLeadProofPacket` reads those keys at the root. The lifecycle portion is still validated unchanged. |
+| 3 | 2 | Progress is reported in coarse steps (multiples of 5, capped at 95 until completion). | A precise percentage would reveal how many branch-dependent steps remain. |
+| 4 | 2 | Mock adapter idempotency memory is bounded to 1,000 keys. | The adapter is in-process and nothing durable exists in Phase 1. |

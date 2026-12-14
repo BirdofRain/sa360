@@ -994,7 +994,10 @@ Acceptance criteria:
 5. **Consent IP trust.** First `x-forwarded-for` hop is spoofable without an edge rule.
 6. **Consent policy.** Seller naming and disclosure wording are legal decisions; the model supports
    either answer.
-7. **Session storage scale.** Postgres per-step writes are fine at expected volume; revisit if
+7. **`LeadAttribution` writes.** It is written today only by `upsertLeadAttribution` on the GHL
+   lifecycle path. Decide whether the future source-intake adapter also calls it, or whether
+   `LeadProof` and `SourceLeadEvent` are enough for funnel leads.
+8. **Session storage scale.** Postgres per-step writes are fine at expected volume; revisit if
    traffic grows by orders of magnitude.
 
 ## 15. GO / NO-GO for Phase 1

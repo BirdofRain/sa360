@@ -6,6 +6,9 @@ lead submissions, or advertising changes are part of Phase 0.
 Audience: engineers and agents implementing the first-party consumer funnel engine, plus the
 reviewers who approve its schema, infrastructure, and compliance gates.
 
+Interactive summary: [SA360 Dynamic Funnel Engine — Phase 0 canvas](https://cursor.com/canvas/store-714b553f-0feb-4061-b314-1175f948d409/5b410ca5-381c-4efd-ae3a-401864f1ba4a).
+This file is the source of truth if the two differ.
+
 ## 1. Summary
 
 SA360 is today a lead **intake, routing, inventory, and fulfillment** system. Every consumer

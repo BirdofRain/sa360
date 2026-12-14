@@ -21,10 +21,11 @@ branching, qualification, and availability logic stay on the API server. A thin 
 shows one question at a time. On completion, the engine hands a lifecycle-shaped lead into the
 existing `SourceLeadEvent` intake spine instead of creating a second lead store.
 
-Recommendation: **GO** for a local, flag-gated proof of concept (one synthetic final-expense
-funnel, in-memory sessions, synthetic availability, mock submission adapter, no migrations).
-**NO-GO** for any production, persisted, or live-delivery step until the gates in section 12 are
-cleared.
+Recommendation: **GO for Phase 1**, a local, flag-gated proof of concept (one synthetic
+final-expense funnel, synthetic campaign identifiers, in-memory sessions, synthetic availability,
+mock submission adapter, no migrations). **NO-GO** for any production, persisted, or
+live-delivery step until the gates in section 15 are cleared. Section 6.5 defines how landing
+pages detect, retain, and use `fbclid`, `campaign_id`, `adset_id`, `ad_id`, and UTM parameters.
 
 ## 2. Non-negotiable boundaries
 
@@ -292,7 +293,7 @@ authorized migration would add.
 
 ```ts
 type FunnelBrand = {
-  brandKey: string;               // "us-senior-benefits-demo" (synthetic in PoC)
+  brandKey: string;               // "demo-senior-benefits" (synthetic in PoC)
   displayName: string;
   legalEntityName: string;        // shown in consent and footer
   supportEmail?: string;
@@ -409,36 +410,151 @@ Validation rules enforced when a version is loaded (PoC) or published (later):
 - Disqualification pages state the real reason in plain language (for example, "not available in
   your area yet"). They are not decoys.
 
-### 6.5 Campaign attribution model
+### 6.5 Campaign attribution model: detect, retain, use
 
-Captured once, at session start, from the landing URL and cookies the Next.js server reads.
+This section defines how landing pages handle incoming URL parameters such as `fbclid`,
+`campaign_id`, `adset_id`, and `ad_id`. The Phase 1 proof of concept uses **synthetic campaign
+identifiers only** (section 6.5.5). It makes no Meta, Zapier, or advertising-configuration calls.
+
+#### 6.5.1 Expected inbound URL shape
+
+The future ad destination URL convention (documented here; no ad is changed in Phase 0 or 1):
+
+```
+https://<brand host>/?utm_source=facebook&utm_medium=paid_social&utm_campaign=<name>
+  &campaign_id=<id>&adset_id=<id>&ad_id=<id>&placement=<placement>&site_source_name=<source>
+```
+
+Meta appends `fbclid` itself. In live ads the IDs would come from Meta URL macros
+(`{{campaign.id}}`, `{{adset.id}}`, `{{ad.id}}`, `{{placement}}`, `{{site_source_name}}`); the
+engine must tolerate a macro that was not substituted.
+
+#### 6.5.2 Detect (server-side, once)
+
+1. The admin-coc server component for `/funnel/[funnelKey]` (or `/` rewritten on a funnel host)
+   receives `searchParams` and reads `_fbc` / `_fbp` first-party cookies if they exist. The PoC
+   loads no pixel, so those cookies are normally absent.
+2. The renderer **forwards** the raw query and those two cookies to `POST /sessions`. It does not
+   parse, trust, or branch on them. Parsing lives in one place:
+   `apps/api/src/services/funnel-engine/attribution/attribution-capture.ts`.
+3. `captureFunnelAttribution(query, cookies, now)` applies these rules:
+
+| Key | Accepted value | Notes |
+| --- | --- | --- |
+| `fbclid` | `[A-Za-z0-9._-]{1,512}` | Opaque click id. Never decoded or validated against Meta. |
+| `campaign_id`, `adset_id`, `ad_id` | `[A-Za-z0-9._-]{1,128}` | Opaque tokens. `idFormat` records `numeric` (Meta-shaped) or `other` (for example `syn_…`). |
+| `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term` | printable, ≤ 256 chars | Trimmed; control characters stripped. |
+| `placement`, `site_source_name` | `[A-Za-z0-9._-]{1,64}` | |
+| `_fbc`, `_fbp` cookies | `fb.<n>.<digits>.<token>`, ≤ 512 chars | Only if already present. |
+
+- A value containing `{{` or `}}` is an unresolved macro: dropped, key name recorded in
+  `droppedKeys` with reason `unresolved_macro`.
+- A value that fails its pattern is dropped with reason `invalid_format`. Repeated keys keep the
+  first value and record `duplicate_key`.
+- Any key not in the allowlist is recorded by **name only** in `unrecognizedKeys`; its value is
+  discarded. No PII-bearing parameter (for example a prefilled email) is ever retained.
+- Detection never fails the request. Bad or missing parameters produce the default funnel.
 
 ```ts
 type FunnelAttribution = {
-  capturedAt: string;
-  landingUrl: string;                   // origin + path + allowlisted query only
-  referrerHost?: string;                // host only, stored for evidence, never branched on
+  capturedAt: string;                   // server time at session start
+  landingPath: string;                  // path only; the query is stored as parsed fields
+  referrerHost?: string;                // host only; evidence, never branched on
   fbclid?: string;
-  fbc?: string;                         // _fbc cookie, or derived from fbclid by the existing CAPI transform
-  fbp?: string;
+  fbc?: string; fbp?: string;           // only when the cookies already existed
   utm_source?: string; utm_medium?: string; utm_campaign?: string;
   utm_content?: string; utm_term?: string;
   campaign_id?: string; adset_id?: string; ad_id?: string;
+  idFormat?: { campaign_id?: "numeric" | "other"; adset_id?: "numeric" | "other"; ad_id?: "numeric" | "other" };
   placement?: string; site_source_name?: string;
-  unrecognizedKeys: string[];           // names only, values discarded
+  droppedKeys: Array<{ key: string; reason: "unresolved_macro" | "invalid_format" | "duplicate_key" }>;
+  unrecognizedKeys: string[];
 };
 ```
 
-Rules:
+#### 6.5.3 Retain (session-scoped, server-side)
 
-- Allowlist keys; cap each value at 256 characters; strip control characters; drop unresolved
-  macros such as `{{campaign.id}}`.
-- First touch is immutable for the session. A resume with new parameters records an
-  `attribution_observed` event but does not overwrite.
-- Mapping to the existing contract: `fbclid`, `fbc`, `fbp`, `utm_*`, `campaign_id`, `adset_id`,
-  `ad_id` → `lifecycleAttributionSchema`; `placement`, `site_source_name`, `funnel_key`,
-  `funnel_version`, `brand_key`, `presentation_variant` → passthrough `routing`. No change to the
-  strict attribution schema.
+- `POST /sessions` stores the result as `session.attribution.firstTouch`. It is **immutable** for
+  the life of the session and is what the lead carries.
+- The parameters are **not** copied into cookies, `localStorage`, hidden form fields, or later
+  URLs. The only cookie is the opaque `sa360_funnel_sid` token.
+- The first answer posts through a server action and redirects to `/funnel/[funnelKey]` with no
+  query string. From step 2 on, the parameters exist only in the server session, so they do not
+  leak through later `Referer` headers or shared links.
+- Refresh or return with a live session: the engine resumes that session. If the new query
+  differs, it stores `session.attribution.lastObserved` and emits `attribution_observed`;
+  `firstTouch` is unchanged.
+- Expired session: a new session starts and captures the current query as its first touch.
+- There is no cross-session or cross-device tracking. The PoC sets no identifying cookie beyond
+  the session.
+- Retention: PoC memory only. Later, `FunnelSession.attributionJson` follows the session
+  retention window (section 9), and the submitted lead carries a copy in `SourceLeadEvent` and
+  `LeadProof`. Funnel analytics keep only `campaign_id`, `adset_id`, `ad_id`, `utm_campaign`,
+  and `placement`; `fbclid`, `fbc`, and `fbp` are purged with the session's contact data.
+
+#### 6.5.4 Use (allowed and forbidden)
+
+| Use | Allowed | How |
+| --- | --- | --- |
+| Presentation variant | Yes | Match precedence `ad_id` > `adset_id` > `campaign_id` > `utm_campaign`; no match → `default` (section 6.6). |
+| Lead attribution | Yes | `firstTouch` → lifecycle `attribution` (`fbclid`, `fbc`, `fbp`, `utm_*`, `campaign_id`, `adset_id`, `ad_id`); `placement`, `site_source_name`, `funnel_key`, `funnel_version`, `brand_key`, `presentation_variant` → passthrough `routing`. No change to the strict attribution schema. |
+| Proof record | Yes | `extractLeadProofPacket` already reads `attribution.campaign_id`, `adset_id`, `ad_id`, so `LeadProof.campaignId/adsetId/adId` fill without new code. Landing path goes in the raw payload root as `landing_page_url`. |
+| Funnel analytics | Yes | `FunnelEvent.data` carries `campaign_id`, `adset_id`, `ad_id`, `presentation_variant` for step conversion by ad. |
+| Meta CAPI (later) | Yes, later | Store `fbclid` + `capturedAt`; the existing `buildMetaPayload` derives `fbc`. The funnel does not derive it again or call Meta. |
+| Media / geographic intelligence (later) | Yes, later | Join key `campaign_id` + `adset_id` + `ad_id` + resolved state. |
+| Branching, question choice, disqualification, availability | **No** | Rejected by the config validator (section 6.4). |
+| Consent text, seller list, legal links | **No** | Fixed per funnel version. |
+| Authentication, rate-limit exemption, trust | **No** | Anyone can type these values; they prove nothing about the click source. |
+| Hiding, swapping, or simplifying the funnel for reviewers or crawlers | **No** | Boundary 2; covered by the flow invariance test. |
+
+`LeadAttribution` is currently written only by `upsertLeadAttribution` in
+`apps/api/src/services/event-service.ts` (GHL lifecycle path). Whether the future source-intake
+adapter also writes it is an open decision (section 14); the PoC writes nothing.
+
+#### 6.5.5 Synthetic campaign identifiers for the proof of concept
+
+All IDs use the `syn_` prefix so they can never be mistaken for real Meta IDs. They live in the
+`fex-poc.v1.ts` fixture with the variants that reference them.
+
+| Scenario | Query | Expected result |
+| --- | --- | --- |
+| A. No parameters | — | `default` copy; full flow; `firstTouch` empty except `capturedAt`, `landingPath` |
+| B. Campaign match | `utm_source=facebook&utm_campaign=syn_fex_burial&campaign_id=syn_cmp_fex_burial_01&adset_id=syn_ads_fex_6079_01&ad_id=syn_ad_fex_burial_v1&placement=fb_feed&fbclid=syn_fbclid_0001` | Variant `burial-cost`; same steps as A; all values retained |
+| C. Ad-level override | Same as B but `ad_id=syn_ad_fex_family_v2` | Variant `family-protection` (ad beats campaign); same steps |
+| D. Unknown IDs | `campaign_id=syn_cmp_unknown_99` | `default`; ID retained for attribution |
+| E. Unresolved macros | `campaign_id={{campaign.id}}&ad_id={{ad.id}}` | `default`; both keys in `droppedKeys` as `unresolved_macro` |
+| F. `fbclid` only | `fbclid=syn_fbclid_0002` | `default`; `fbclid` retained |
+| G. Hostile input | `ad_id=<script>`, 2,000-char `utm_term`, `email=a@b.test` | Values dropped (`invalid_format`); `email` recorded by name only |
+| H. Crawler | Query B with a crawler user agent and a different IP | Identical to B |
+| I. Resume with new query | B, then reload with C's query | Resumes; `firstTouch` = B, `lastObserved` = C, `attribution_observed` emitted |
+
+Example mock-adapter payload fragment for scenario B (synthetic):
+
+```json
+{
+  "client_account_id": "sa360_funnel",
+  "attribution": {
+    "source_platform": "facebook",
+    "fbclid": "syn_fbclid_0001",
+    "utm_source": "facebook",
+    "utm_campaign": "syn_fex_burial",
+    "campaign_id": "syn_cmp_fex_burial_01",
+    "adset_id": "syn_ads_fex_6079_01",
+    "ad_id": "syn_ad_fex_burial_v1"
+  },
+  "routing": {
+    "niche_key": "final_expense",
+    "placement": "fb_feed",
+    "funnel_key": "fex-poc",
+    "funnel_version": "1",
+    "brand_key": "demo-senior-benefits",
+    "presentation_variant": "burial-cost"
+  }
+}
+```
+
+`source_platform` is set to `facebook` only when `utm_source` or `fbclid` indicates it, and it
+stays a label, not a trust claim.
 
 ### 6.6 Campaign-specific presentation
 
@@ -460,7 +576,9 @@ type PresentationVariant = {
 A variant can change only the fields of `PresentationCopy`. It cannot add, remove, reorder, or
 skip steps, change options, change consent, or change disqualification. With no parameters, or
 with parameters that match no variant, the visitor sees `presentation.default` and the same flow.
-Variant copy must be operator-reviewed text that matches the advertised offer.
+Variant copy must be operator-reviewed text that matches the advertised offer. When several
+variants match, the most specific wins: `ad_id`, then `adset_id`, then `campaign_id`, then
+`utm_campaign`; ties go to the first variant in config order.
 
 ### 6.7 Funnel session model
 
@@ -733,7 +851,9 @@ Input and abuse:
 Privacy:
 
 - Contact PII is collected only at the contact step and stored only in the session (PoC: memory).
-- No PII in URLs, events, logs, or analytics. Use `packages/shared/src/webhook-payload-redact.ts`
+- No PII in URLs, events, logs, or analytics. `fbclid`, `fbc`, and `fbp` are treated as
+  pseudonymous identifiers: kept in the session and the submitted lead only, purged with
+  abandoned-session contact data. Use `packages/shared/src/webhook-payload-redact.ts`
   for any logged payload.
 - Abandoned-session PII purge: define a retention window (proposal: purge contact fields 30 days
   after `expiresAt`) before persistent sessions ship.
@@ -814,7 +934,16 @@ Acceptance criteria:
 11. The browser receives only `FunnelStepView`; a test asserts the absence of rules and
     non-current steps.
 12. The funnel works with JavaScript disabled.
-13. `pnpm --filter @sa360/api test`, `pnpm --filter @sa360/admin-coc test`,
+13. Synthetic attribution scenarios A–I (section 6.5.5) each produce the stated variant,
+    retained fields, and `droppedKeys` / `unrecognizedKeys`.
+14. From step 2 onward no URL, cookie, hidden field, or client storage contains `fbclid`,
+    `campaign_id`, `adset_id`, or `ad_id`; they exist only in the server session.
+15. Scenario B's mock payload carries `firstTouch` values in `attribution` and `routing` exactly as
+    the section 6.5.5 example shows, and `extractLeadProofPacket` on it yields the same
+    `campaignId`, `adsetId`, `adId`.
+16. Only `syn_`-prefixed campaign identifiers appear in fixtures and tests; no test or fixture
+    calls Meta, Zapier, or any advertising API.
+17. `pnpm --filter @sa360/api test`, `pnpm --filter @sa360/admin-coc test`,
     `pnpm --filter @sa360/admin-coc lint`, and `pnpm build` pass.
 
 ## 12. Incremental pull request plan
@@ -826,7 +955,7 @@ Acceptance criteria:
 | 2 | Engine core: config schema + validator, branching, step machine, view model, attribution capture, synthetic geo, fixture, lifecycle payload builder, mock adapter. Pure unit tests incl. anti-cloaking invariance. No routes. | Ingestion | None |
 | 3 | `/internal/funnel/v1/*` routes behind flag, key check, in-memory sessions, rate limits, route tests | Ingestion (+ Auth review of key check) | None |
 | 4 | admin-coc `/funnel/[funnelKey]`, server actions, components, funnel host allowlist, component tests, local demo recording | Portal (+ Auth review of gate) | None |
-| — | **End of local PoC.** GO/NO-GO review for persistence. | — | Product + engineering |
+| — | **End of Phase 1 (local PoC).** GO/NO-GO review for persistence. | — | Product + engineering |
 | 5 | Migration: enum values + funnel tables | Auth/Account | Explicit migration authorization |
 | 6 | Prisma session/event repositories; `SourceIntakeFunnelSubmissionAdapter` in non-delivering mode; `SourceFunnel` registration | Ingestion | Authorization for `source_intake` mode |
 | 7 | Brand/domain and version publishing in Admin C.O.C. | Quality or new Funnel owner | Product decision |
@@ -868,12 +997,32 @@ Acceptance criteria:
 7. **Session storage scale.** Postgres per-step writes are fine at expected volume; revisit if
    traffic grows by orders of magnitude.
 
-## 15. GO / NO-GO
+## 15. GO / NO-GO for Phase 1
 
-**GO — local proof of concept (PRs 1–4).** Conditions: no migrations, flags default off, synthetic
-brand/ZIP/disclosure data only, mock submission adapter only, no production env changes, no
-deployment, anti-cloaking tests required before merge.
+Phase 1 is the local proof of concept: PRs 1–4 in section 12.
 
-**NO-GO — anything beyond the local PoC** until: migration authorization (PR 5), authorization for
-`source_intake` submission mode, legal-approved consent text and trusted-hop IP rule, Juiced
+**GO — Phase 1 implementation.** Why it is safe to start now:
+
+- Every dependency it needs already exists: `lifecycleEventSchema`, `extractLeadProofPacket`,
+  `CANONICAL_US_STATE_CODES`, `CAMPAIGN_LEAD_TYPE_KEYS` (`final_expense_web_form`),
+  `consumeRedisRateLimit`, the admin-coc host-gating helpers, and the `postPortalRegister`
+  server-to-API pattern.
+- It needs no migration, no new infrastructure component, no credential, and no external service.
+- Its riskiest path (`persistRoutingAndDuplicate` → GHL) is excluded by design and by test.
+- The anti-cloaking and attribution rules can be enforced in code and tests, not just policy.
+
+Phase 1 conditions:
+
+1. Flags default off; no production environment values set.
+2. Synthetic brand, `*.localhost` hosts, synthetic ZIPs, synthetic disclosure text, and
+   `syn_`-prefixed campaign identifiers only.
+3. Mock submission adapter only; startup fails on any other mode.
+4. No Meta, Zapier, or advertising API calls; no ad configuration changes; no new credentials.
+5. Flow invariance, view-model leak, and attribution scenario tests (acceptance criteria 3, 4,
+   11, 13–16) pass before PR 2 and PR 4 merge.
+6. Lane owners for engine (Ingestion) and renderer (Portal) acknowledged, with Auth/Account review
+   of the key check and host gate.
+
+**NO-GO — anything beyond Phase 1** until: migration authorization (PR 5), authorization for
+`source_intake` submission mode, legal-approved consent text and a trusted-hop IP rule, a Juiced
 contract, and explicit infrastructure authorization for public hosts.

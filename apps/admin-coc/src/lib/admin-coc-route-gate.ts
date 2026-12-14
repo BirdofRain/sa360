@@ -25,6 +25,7 @@ import {
 import { isMetaReviewerWorkspacePath } from "./meta-reviewer-access.ts";
 import { isUnauthenticatedPortalPath } from "./client-portal/portal-public-paths.ts";
 import { isFrontOfficePath } from "./front-office/auth-edge.ts";
+import { resolvePublicFunnelGate } from "./public-funnel/funnel-hosts.ts";
 import {
   shouldBlockAdminOnPublicMarketingHost,
   shouldRewriteRootToPublicLanding,
@@ -38,6 +39,10 @@ import {
 
 export type AdminCocRouteGateInput = {
   pathname: string;
+  /** `SA360_PUBLIC_FUNNEL_HOSTS`. Unset means no host serves the funnel proof of concept. */
+  funnelHostsEnv?: string | null;
+  /** Exact-true `SA360_FUNNEL_ENGINE_ENABLED`. Unset means false. */
+  funnelEngineEnabled?: boolean;
   search?: string;
   forwardedHost?: string | null;
   host?: string | null;
@@ -281,6 +286,17 @@ function resolveAdminPasswordGate(input: AdminCocRouteGateInput): AdminCocRouteG
 export function resolveAdminCocRouteGate(
   input: AdminCocRouteGateInput
 ): AdminCocRouteGateDecision {
+  const funnel = resolvePublicFunnelGate({
+    pathname: input.pathname,
+    forwardedHost: input.forwardedHost,
+    host: input.host,
+    hostsEnvRaw: input.funnelHostsEnv,
+    engineEnabled: input.funnelEngineEnabled === true,
+  });
+  if (funnel?.kind === "rewrite") return { kind: "rewrite", pathname: funnel.pathname };
+  if (funnel?.kind === "not-found") return { kind: "not-found" };
+  if (funnel?.kind === "allow") return { kind: "allow", attachAgentWorkspaceCsp: false };
+
   const hostInput = {
     pathname: input.pathname,
     forwardedHost: input.forwardedHost,

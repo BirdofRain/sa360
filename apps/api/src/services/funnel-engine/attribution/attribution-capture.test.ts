@@ -51,7 +51,7 @@ describe("captureFunnelAttribution: allowlist and formats", () => {
   });
 
   it("records numeric versus other id formats", () => {
-    const result = capture({ campaign_id: "120200000000001", adset_id: "syn_ads_1", ad_id: "42" });
+    const result = capture({ campaign_id: "9001", adset_id: "syn_ads_1", ad_id: "42" });
     assert.deepEqual(result.idFormat, { campaign_id: "numeric", adset_id: "other", ad_id: "numeric" });
   });
 

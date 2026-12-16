@@ -9,6 +9,7 @@ import { sourcesZapierFacebookRoutes } from "./routes/sources-zapier-facebook.js
 import { sourcesGoogleSheetRoutes } from "./routes/sources-google-sheet.js";
 import { sourcesLeadCaptureNextGenRoutes } from "./routes/sources-leadcapture-nextgen.js";
 import { healthRoutes } from "./routes/health.js";
+import { internalFunnelRoutes } from "./routes/internal-funnel.js";
 import { voiceRoutes } from "./routes/voice.js";
 import { debugLogtailRoutes } from "./routes/debug-logtail.js";
 import { adminRoutes } from "./routes/admin.js";
@@ -147,6 +148,8 @@ export async function buildApp() {
   await app.register(sourcesGoogleSheetRoutes);
   await app.register(sourcesLeadCaptureNextGenRoutes);
   await app.register(healthRoutes);
+  // Dynamic funnel engine proof of concept. Every route returns 404 unless SA360_FUNNEL_ENGINE_ENABLED is exactly "true".
+  await app.register(internalFunnelRoutes, { prefix: "/internal/funnel/v1" });
   await app.register(voiceRoutes);
   await app.register(debugLogtailRoutes);
   await app.register(adminRoutes, { prefix: "/admin/v1" });

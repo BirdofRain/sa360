@@ -55,10 +55,20 @@
       "types": "./dist/staff-google-enrollment-state.d.ts",
       "import": "./dist/staff-google-enrollment-state.js",
       "default": "./dist/staff-google-enrollment-state.js"
+    },
+    "./us-zip": {
+      "types": "./dist/us-zip.d.ts",
+      "import": "./dist/us-zip.js",
+      "default": "./dist/us-zip.js"
+    },
+    "./public-funnel-view": {
+      "types": "./dist/public-funnel-view.d.ts",
+      "import": "./dist/public-funnel-view.js",
+      "default": "./dist/public-funnel-view.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node --import tsx/esm --test src/campaign-lead-type.test.ts src/client-profile-catalog.test.ts src/commerce-niches.test.ts src/availability-interest.test.ts src/portal-customer-age.test.ts src/company-sheets-drain-budget.test.ts src/company-sheets-column-template.test.ts src/staff-assertion.test.ts src/staff-google-session.test.ts src/staff-google-state.test.ts src/staff-google-oidc.test.ts src/staff-google-service.test.ts src/staff-enrollment.test.ts src/staff-google-enrollment-state.test.ts src/sms-canary-isolation.test.ts"
+    "test": "node --import tsx/esm --test src/campaign-lead-type.test.ts src/client-profile-catalog.test.ts src/commerce-niches.test.ts src/availability-interest.test.ts src/portal-customer-age.test.ts src/company-sheets-drain-budget.test.ts src/company-sheets-column-template.test.ts src/staff-assertion.test.ts src/staff-google-session.test.ts src/staff-google-state.test.ts src/staff-google-oidc.test.ts src/staff-google-service.test.ts src/staff-enrollment.test.ts src/staff-google-enrollment-state.test.ts src/sms-canary-isolation.test.ts src/us-zip.test.ts src/public-funnel-view.test.ts"
   }
 }

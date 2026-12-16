@@ -69,6 +69,8 @@ export async function middleware(request: NextRequest) {
     search: request.nextUrl.search,
     forwardedHost: request.headers.get("x-forwarded-host"),
     host: request.headers.get("host"),
+    funnelHostsEnv: process.env.SA360_PUBLIC_FUNNEL_HOSTS,
+    funnelEngineEnabled: process.env.SA360_FUNNEL_ENGINE_ENABLED === "true",
     method: request.method,
     adminPasswordConfigured: Boolean(process.env.ADMIN_COC_PASSWORD?.trim()),
     hasAdminSession,

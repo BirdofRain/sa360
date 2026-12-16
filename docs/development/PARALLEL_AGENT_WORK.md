@@ -55,6 +55,42 @@ under `apps/*` and `prisma/`.
 - **Must not** redesign product architecture.
 - **Must not** create migrations.
 
+## Initiative workstream: Dynamic Funnel Engine (Phase 1 local proof of concept)
+
+- **Accountable technical owner:** Sam Hebda. All scope, lane, and merge decisions for this
+  initiative route to Sam Hebda.
+- **Source of truth:** `docs/architecture/dynamic-funnel-engine-phase-0.md` (architecture PR #412).
+  Implementation record, deviations, and verification live in
+  `docs/architecture/dynamic-funnel-engine-phase-1.md`.
+- **Scope:** Phase 1 only (PRs 1 to 4 of the Phase 0 plan): local, flag-gated, synthetic,
+  in-memory, mock submission. Persistence, migrations, deployment, real delivery, and Meta, Zapier,
+  Juiced, or GHL calls are NO-GO until separately authorized.
+- **Designated agent ownership (Phase 1):**
+
+| Phase 1 PR | Scope | Lane | Designated agent |
+| --- | --- | --- | --- |
+| 1 | `packages/shared`: `us-zip.ts`, `public-funnel-view.ts` | Ingestion | Funnel Engine agent (Cursor Cloud Agent, branch suffix `-06f5`) |
+| 2 | `apps/api/src/services/funnel-engine/**` engine core (no routes) | Ingestion | Funnel Engine agent |
+| 3 | `apps/api/src/routes/internal-funnel.ts`, `apps/api/src/lib/funnel-engine-auth.ts`, sessions, rate limits | Ingestion, with Auth/Account review of the key check | Funnel Engine agent |
+| 4 | `apps/admin-coc/src/app/funnel/**`, `components/public-funnel/**`, `lib/public-funnel/**`, funnel host gate | Portal, with Auth/Account review of the gate | Funnel Engine agent acting in the Portal lane for this PR only |
+
+- **Files this initiative owns (do not edit from other lanes without coordination):**
+  `apps/api/src/services/funnel-engine/**`, `apps/api/src/routes/internal-funnel*.ts`,
+  `apps/api/src/lib/funnel-engine-*.ts`, `apps/admin-coc/src/app/funnel/**`,
+  `apps/admin-coc/src/components/public-funnel/**`, `apps/admin-coc/src/lib/public-funnel/**`,
+  `packages/shared/src/us-zip.ts`, `packages/shared/src/public-funnel-view.ts`.
+- **Shared files touched with the smallest possible edit (merge-conflict watch list):**
+  `apps/api/src/app.ts` (one import and one `register`), `apps/admin-coc/src/lib/admin-coc-route-gate.ts`
+  (one early call into `resolvePublicFunnelGate` in `public-funnel/funnel-hosts.ts`),
+  `apps/admin-coc/src/middleware.ts` (two funnel env reads passed to the gate),
+  `apps/admin-coc/next.config.ts` (funnel response headers), `packages/shared/src/index.ts` and
+  `package.json`. Open PRs that also
+  edit `admin-coc-route-gate.ts` or `marketing-paths.ts` (#394, #395, #392) must re-validate after
+  either side merges.
+- **No Prisma change.** This initiative creates no migration in Phase 1.
+- **Stacked dependency:** the Phase 1 PRs are stacked on the unmerged architecture PR #412 so the
+  contract is in tree. Retarget each PR to `master` as its parent merges.
+
 ## Ownership boundary quick reference
 
 | Area | Owning lane |
@@ -65,6 +101,7 @@ under `apps/*` and `prisma/`.
 | Auth, authz, users, memberships, tenants, roles, sessions | Auth/Account |
 | Prisma schema & migrations | Auth/Account (only, when authorized) |
 | Admin C.O.C. robustness, bug fixes, tests/CI, regressions | Quality |
+| Dynamic Funnel Engine Phase 1 (engine, `/internal/funnel/v1`, public `/funnel`) | Initiative owner Sam Hebda; Ingestion + Portal lanes |
 
 ## Merge policy
 

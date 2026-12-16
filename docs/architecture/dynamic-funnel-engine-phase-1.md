@@ -386,6 +386,29 @@ browser; no tracking values in URLs; copy stays server-side; keep the hidden `st
 
 ## 11. Known limitations
 
+### Production activation blockers
+
+Merging Phase 1 is safe only because every flag defaults off and no production environment sets
+`SA360_FUNNEL_ENGINE_ENABLED`, `SA360_FUNNEL_ENGINE_KEY`, `SA360_FUNNEL_ENGINE_URL`, or
+`SA360_PUBLIC_FUNNEL_HOSTS`. The items below must be closed, and separately authorized, before any
+of those variables is set on a production component. None of them is closed by this release.
+
+- **B1. Spoofable client IP.** The start and mutation rate limits key on the first
+  `x-forwarded-for` entry (`apps/admin-coc/src/lib/public-funnel/funnel-request.ts`,
+  `apps/api/src/routes/internal-funnel.ts`), which a client can set. Use the platform-set
+  `do-connecting-ip` header, as `apps/admin-coc/src/lib/meta-reviewer-rate-limit.ts` already does,
+  and carry only that value to the engine.
+- **B2. In-memory sessions.** `InMemoryFunnelSessionRepository` loses every session on a restart or
+  rolling deploy and diverges across replicas. A Redis-backed repository behind the existing
+  interface is required.
+- **B3. In-memory, non-distributed rate limiting.** `InMemoryFunnelRateLimiter` is per process, so
+  limits multiply with replicas and reset on restart. A shared limiter is required.
+- **B4. Public exposure of the engine API.** Once the flag is on, `/internal/funnel/v1/*` on the
+  public API host is protected only by the shared key. Route the renderer to it over the internal
+  address or restrict the path at ingress.
+- **B5. Placeholder legal text, consent evidence fields, geo data, and brand assets** (items 2, 5,
+  and 6 below).
+
 1. Sessions and rate limits are in memory (deviation 5). A restart ends every session, and two API
    replicas would disagree. Redis-backed implementations are an integration-phase task.
 2. The synthetic geo provider is a fixed ZIP-to-state table. Real availability, licensing, and

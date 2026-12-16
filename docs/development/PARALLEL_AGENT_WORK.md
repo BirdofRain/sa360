@@ -81,8 +81,10 @@ under `apps/*` and `prisma/`.
   `packages/shared/src/us-zip.ts`, `packages/shared/src/public-funnel-view.ts`.
 - **Shared files touched with the smallest possible edit (merge-conflict watch list):**
   `apps/api/src/app.ts` (one import and one `register`), `apps/admin-coc/src/lib/admin-coc-route-gate.ts`
-  (one early call into `public-funnel/funnel-route-gate.ts`), `apps/admin-coc/next.config.ts`
-  (funnel response headers), `packages/shared/src/index.ts` and `package.json`. Open PRs that also
+  (one early call into `resolvePublicFunnelGate` in `public-funnel/funnel-hosts.ts`),
+  `apps/admin-coc/src/middleware.ts` (two funnel env reads passed to the gate),
+  `apps/admin-coc/next.config.ts` (funnel response headers), `packages/shared/src/index.ts` and
+  `package.json`. Open PRs that also
   edit `admin-coc-route-gate.ts` or `marketing-paths.ts` (#394, #395, #392) must re-validate after
   either side merges.
 - **No Prisma change.** This initiative creates no migration in Phase 1.

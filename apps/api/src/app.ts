@@ -83,6 +83,7 @@ import { adminLiveLeadPoolRoutes } from "./routes/admin-live-lead-pool.js";
 import { adminBulkImportsRoutes } from "./routes/admin-bulk-imports.js";
 import { adminDeliveryRuntimeModeRoutes } from "./routes/admin-delivery-runtime-mode.js";
 import { adminRuntimeSettingsRoutes } from "./routes/admin-runtime-settings.js";
+import { adminLandingContentRoutes } from "./routes/admin-landing-content.js";
 import { adminSupportTicketRoutes } from "./routes/admin-support-tickets.js";
 import { adminClientOnboardingV2ReadRoutes } from "./routes/admin-client-onboarding-v2-read.js";
 import { adminTeamWorkspaceRoutes } from "./routes/admin-team-workspace.js";
@@ -184,6 +185,7 @@ export async function buildApp() {
   await app.register(adminBulkImportsRoutes, { prefix: "/admin/v1" });
   await app.register(adminDeliveryRuntimeModeRoutes, { prefix: "/admin/v1" });
   await app.register(adminRuntimeSettingsRoutes, { prefix: "/admin/v1" });
+  await app.register(adminLandingContentRoutes, { prefix: "/admin/v1" });
   await app.register(adminGhlOAuthRoutes, { prefix: "/admin/v1" });
   await app.register(adminGhlConfigRoutes, { prefix: "/admin/v1" });
   await app.register(adminGhlAssociationDispatchRoutes, { prefix: "/admin/v1" });

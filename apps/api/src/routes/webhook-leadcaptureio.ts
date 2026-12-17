@@ -130,6 +130,9 @@ async function handleLeadCaptureIoWebhook(
       destinationClientAccountId: result.destinationClientAccountId ?? null,
       destinationLocationIdGhl: result.destinationLocationIdGhl ?? null,
       routingDryRunDecisionId: result.routingDryRunDecisionId ?? null,
+      ...(result.duplicate
+        ? { duplicate: true, replayReason: result.replayReason ?? null }
+        : {}),
       nextAction: result.nextAction,
       ...(auth.devWarning ? { devWarning: auth.devWarning } : {}),
     };
@@ -141,9 +144,19 @@ async function handleLeadCaptureIoWebhook(
       });
     }
 
+    if (result.duplicate) {
+      logger.info("source_intake.leadcapture.replay", {
+        request_id,
+        sourceEventId: result.sourceEventId,
+        replayReason: result.replayReason,
+      });
+    }
+
     await completeLog(logHandle, {
       httpStatus: 200,
-      processingStatus: result.status,
+      // A replay is logged under its own status so a retry is never counted as
+      // a fresh match in webhook request history.
+      processingStatus: result.duplicate ? "idempotent_replay" : result.status,
       clientAccountId: result.destinationClientAccountId ?? undefined,
       subaccountIdGhl: result.destinationLocationIdGhl ?? undefined,
       normalizedLeadUid: result.normalizedLeadUid,

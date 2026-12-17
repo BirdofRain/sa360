@@ -18,7 +18,14 @@ const USAGE = `Usage:
   delivery-diagnostics.readonly.mjs summary [--window 24h|7d] [--client ID] [--campaign ID]
   delivery-diagnostics.readonly.mjs runs (--client ID | --status STATUS) [--window 24h|7d] [--limit N] [--cursor C]
   delivery-diagnostics.readonly.mjs run RUN_ID [RUN_ID ...]
-Options: --base-url URL (or SA360_API_BASE_URL). Key: SA360_ADMIN_KEY or ADMIN_API_KEY in the environment.`;
+Options: --base-url URL (or SA360_API_BASE_URL).
+Credential: --credential admin (default; SA360_ADMIN_KEY or ADMIN_API_KEY) or
+--credential diagnostics (SA360_DIAGNOSTICS_READ_KEY, 24h window and 25 row pages only). Never an argument.`;
+
+const CREDENTIALS = {
+  admin: { header: "x-sa360-admin-key", env: ["SA360_ADMIN_KEY", "ADMIN_API_KEY"] },
+  diagnostics: { header: "x-sa360-diagnostics-key", env: ["SA360_DIAGNOSTICS_READ_KEY"] },
+};
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/;
 const STATUSES = new Set(["succeeded", "partial_success", "failed", "executing", "skipped_duplicate"]);
@@ -111,8 +118,10 @@ export function buildRequests(positional, flags) {
 
 async function main() {
   const { positional, flags } = parseArgs(process.argv.slice(2));
-  const key = (process.env.SA360_ADMIN_KEY || process.env.ADMIN_API_KEY || "").trim();
-  if (!key) fail("Set SA360_ADMIN_KEY (or ADMIN_API_KEY) in the environment.");
+  const credential = CREDENTIALS[flags.credential ?? "admin"];
+  if (!credential) fail("--credential must be admin or diagnostics.");
+  const key = credential.env.map((name) => process.env[name] ?? "").find((value) => value.trim())?.trim() ?? "";
+  if (!key) fail(`Set ${credential.env.join(" (or ")}${credential.env.length > 1 ? ")" : ""} in the environment.`);
   const base = resolveBaseUrl(flags["base-url"] || process.env.SA360_API_BASE_URL);
   const paths = buildRequests(positional, flags);
 
@@ -121,7 +130,7 @@ async function main() {
   for (const path of paths) {
     const response = await fetch(`${base}${path}`, {
       method: "GET",
-      headers: { "x-sa360-admin-key": key, accept: "application/json" },
+      headers: { [credential.header]: key, accept: "application/json" },
       redirect: "error",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });

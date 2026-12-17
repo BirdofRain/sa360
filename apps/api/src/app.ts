@@ -38,6 +38,7 @@ import { adminExternalWebhookConfigRoutes } from "./routes/admin-external-webhoo
 import { adminExternalWebhookNoticeDispatchRoutes } from "./routes/admin-external-webhook-notice-dispatch.js";
 import { adminGhlLeadNoticeDispatchRoutes } from "./routes/admin-ghl-lead-notice-dispatch.js";
 import { adminDeliveryDiagnosticsRoutes } from "./routes/admin-delivery-diagnostics.js";
+import { registerDiagnosticsCredentialGate } from "./lib/diagnostics-auth.js";
 import { adminDeliveryHealthRoutes } from "./routes/admin-delivery-health.js";
 import { externalWebhookNoticeCallbackRoutes } from "./routes/external-webhook-notice-callbacks.js";
 import { clientSmsOptInRoutes } from "./routes/client-sms-opt-in.js";
@@ -125,6 +126,8 @@ export async function buildApp() {
       },
     },
   });
+
+  registerDiagnosticsCredentialGate(app);
 
   const corsOriginsRaw = process.env.CORS_ALLOWED_ORIGINS?.trim();
   if (corsOriginsRaw) {

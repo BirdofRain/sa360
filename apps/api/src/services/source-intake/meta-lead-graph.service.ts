@@ -193,6 +193,9 @@ export function classifyMetaGraphResult(result: MetaGraphLeadResult): MetaGraphO
 
   if (code === "190" || code === "102" || code === "OAuthException") return "auth_failure";
   if (code && isPermissionCode(code)) return "auth_failure";
+  // Follow-up, not changed here: Graph also returns code 100 for an unknown
+  // field (HTTP 400), which is a request bug rather than a missing lead.
+  // Every code 100 is still classified as not_found.
   if (code === "100" || code === "803") return "not_found";
 
   if (status >= 400 && status < 500) return "non_retryable_failure";
@@ -245,6 +248,12 @@ export type MetaLeadFetcher = (
 /** Bound Graph GET so a hung lead fetch cannot overlap a BullMQ stall (~30s). */
 export const META_GRAPH_FETCH_TIMEOUT_MS = 25_000;
 
+/**
+ * Lead node fields for GET /{leadgen-id}. `form_name` is not a Lead field.
+ * Graph v22.0 rejects the entire request with HTTP 400 and code 100 when it
+ * is included, so it is omitted here. `form_id` stays. A form name already
+ * present on a response is still read by `mapMetaLeadToFacebookFields`.
+ */
 const LEAD_FIELDS = [
   "id",
   "created_time",
@@ -255,7 +264,6 @@ const LEAD_FIELDS = [
   "campaign_id",
   "campaign_name",
   "form_id",
-  "form_name",
   "platform",
   "field_data",
 ].join(",");

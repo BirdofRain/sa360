@@ -5,10 +5,13 @@ import {
   buildMetaAppSecretProof,
   classifyMetaGraphResult,
   describeMetaGraphFailure,
+  fetchMetaLeadDetails,
   isRetryableMetaGraphOutcome,
+  mapMetaLeadToFacebookFields,
   readMetaGraphError,
   META_GRAPH_FETCH_TIMEOUT_MS,
 } from "./meta-lead-graph.service.js";
+import type { MetaWebhookConfig } from "../../lib/meta-webhook.js";
 
 test("classifyMetaGraphResult maps 200 lead bodies to success", () => {
   assert.equal(
@@ -136,6 +139,94 @@ test("appsecret_proof is HMAC-SHA256(token, app secret) and derived per call", (
 test("Graph fetch timeout is below the default BullMQ stall interval", () => {
   assert.equal(META_GRAPH_FETCH_TIMEOUT_MS, 25_000);
   assert.equal(META_GRAPH_FETCH_TIMEOUT_MS < 30_000, true);
+});
+
+const LEAD_FIELDS_WITHOUT_FORM_NAME = [
+  "id",
+  "created_time",
+  "ad_id",
+  "ad_name",
+  "adset_id",
+  "adset_name",
+  "campaign_id",
+  "campaign_name",
+  "form_id",
+  "platform",
+  "field_data",
+];
+
+test("fetchMetaLeadDetails omits form_name and still requests the remaining lead fields", async () => {
+  const leadgenId = "2093767327997691";
+  const accessToken = "page-token-test";
+  const appSecret = "app-secret-test";
+  const graphBody = {
+    id: leadgenId,
+    created_time: "2026-12-15T23:10:40+0000",
+    ad_id: "ad_1",
+    ad_name: "Ad",
+    adset_id: "adset_1",
+    adset_name: "Ad set",
+    campaign_id: "camp_1",
+    campaign_name: "Campaign",
+    form_id: "1149211490298917",
+    platform: "fb",
+    field_data: [
+      { name: "first_name", values: ["Ada"] },
+      { name: "last_name", values: ["Lovelace"] },
+      { name: "email", values: ["ada@example.test"] },
+      { name: "phone_number", values: ["+15555550100"] },
+    ],
+  };
+  const originalFetch = globalThis.fetch;
+  let requestedUrl = "";
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+    requestedUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    return new Response(JSON.stringify(graphBody), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const config = {
+      verifyToken: null,
+      appSecret,
+      accessToken,
+      accessTokenPageId: null,
+      unboundPageTokenEnabled: false,
+      graphApiVersion: "v22.0",
+      masterClientAccountId: null,
+      directIntakeEnabled: true,
+      intakeEnabled: true,
+      graphFetchEnabled: true,
+      routingEnabled: false,
+      fixtureEnabled: false,
+    } satisfies MetaWebhookConfig;
+    const result = await fetchMetaLeadDetails(leadgenId, config);
+    const url = new URL(requestedUrl);
+    const fields = (url.searchParams.get("fields") ?? "").split(",").filter(Boolean);
+    assert.equal(url.origin + url.pathname, `https://graph.facebook.com/v22.0/${leadgenId}`);
+    assert.deepEqual(fields, LEAD_FIELDS_WITHOUT_FORM_NAME);
+    assert.equal(fields.includes("form_name"), false);
+    assert.equal(url.searchParams.get("access_token"), accessToken);
+    assert.equal(url.searchParams.get("appsecret_proof"), buildMetaAppSecretProof(accessToken, appSecret));
+    assert.equal(result.ok, true);
+    assert.equal(result.status, 200);
+    const mapped = mapMetaLeadToFacebookFields(result.body ?? {}, {
+      leadgenId,
+      pageId: "102720336121632",
+      formId: "envelope-form-should-not-win",
+    });
+    assert.equal(mapped.formId, "1149211490298917");
+    assert.equal(mapped.formName, undefined);
+    assert.equal(mapped.leadgenId, leadgenId);
+    assert.equal(mapped.pageId, "102720336121632");
+    assert.equal(mapped.adId, "ad_1");
+    assert.equal(mapped.campaignId, "camp_1");
+    assert.equal(mapped.platform, "fb");
+    assert.equal(mapped.firstName, "Ada");
+    assert.equal(mapped.lastName, "Lovelace");
+    assert.equal(mapped.email, "ada@example.test");
+    assert.equal(mapped.phone, "+15555550100");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("buildFixtureGraphLead never includes an access token", () => {

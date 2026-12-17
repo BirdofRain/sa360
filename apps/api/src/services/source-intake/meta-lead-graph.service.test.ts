@@ -156,19 +156,22 @@ const LEAD_FIELDS_WITHOUT_FORM_NAME = [
 ];
 
 test("fetchMetaLeadDetails omits form_name and still requests the remaining lead fields", async () => {
-  const leadgenId = "2093767327997691";
+  const leadgenId = "900000000000001";
+  const pageId = "900000000000101";
+  const formId = "900000000000201";
+  const createdTime = "2026-01-15T12:00:00+0000";
   const accessToken = "page-token-test";
   const appSecret = "app-secret-test";
   const graphBody = {
     id: leadgenId,
-    created_time: "2026-12-15T23:10:40+0000",
+    created_time: createdTime,
     ad_id: "ad_1",
     ad_name: "Ad",
     adset_id: "adset_1",
     adset_name: "Ad set",
     campaign_id: "camp_1",
     campaign_name: "Campaign",
-    form_id: "1149211490298917",
+    form_id: formId,
     platform: "fb",
     field_data: [
       { name: "first_name", values: ["Ada"] },
@@ -210,13 +213,14 @@ test("fetchMetaLeadDetails omits form_name and still requests the remaining lead
     assert.equal(result.status, 200);
     const mapped = mapMetaLeadToFacebookFields(result.body ?? {}, {
       leadgenId,
-      pageId: "102720336121632",
+      pageId,
       formId: "envelope-form-should-not-win",
     });
-    assert.equal(mapped.formId, "1149211490298917");
+    assert.equal(mapped.formId, formId);
+    assert.equal(mapped.createdTime, createdTime);
     assert.equal(mapped.formName, undefined);
     assert.equal(mapped.leadgenId, leadgenId);
-    assert.equal(mapped.pageId, "102720336121632");
+    assert.equal(mapped.pageId, pageId);
     assert.equal(mapped.adId, "ad_1");
     assert.equal(mapped.campaignId, "camp_1");
     assert.equal(mapped.platform, "fb");

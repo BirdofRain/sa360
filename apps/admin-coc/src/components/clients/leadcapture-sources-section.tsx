@@ -26,6 +26,7 @@ import {
   LEADCAPTURE_URL_PREVIEW_LABEL,
   previewLeadCaptureAssociateInput,
 } from "@/lib/clients/leadcapture-page-url";
+import { SourceFunnelSchedulingPanel, type SourceFunnelSchedulingPanelProps } from "@/components/clients/source-funnel-scheduling-panel";
 import {
   associateSuccessMessage,
   CLEAR_ASSOCIATION_CONFIRM_COPY,
@@ -97,6 +98,7 @@ export type LeadCaptureSourcesSectionProps = {
   reassignAction: LeadCaptureSourcesReassignAction;
   clearAction: LeadCaptureSourcesClearAction;
   configureLeadTypeAction?: LeadCaptureSourcesLeadTypeAction;
+  schedulingPanel?: Omit<SourceFunnelSchedulingPanelProps, "sourceFunnelId">;
 };
 
 export function LeadCaptureSourcesSection({
@@ -110,6 +112,7 @@ export function LeadCaptureSourcesSection({
   reassignAction,
   clearAction,
   configureLeadTypeAction,
+  schedulingPanel,
 }: LeadCaptureSourcesSectionProps) {
   const router = useRouter();
   const [items, setItems] = useState(initialItems);
@@ -391,6 +394,7 @@ export function LeadCaptureSourcesSection({
                     ? (leadTypeKey) => configureLeadType(item, leadTypeKey)
                     : undefined
                 }
+                schedulingPanel={schedulingPanel}
               />
             ))}
           </ul>
@@ -430,6 +434,7 @@ function SourceFunnelRow({
   onConfirm,
   onRemove,
   onLeadTypeChange,
+  schedulingPanel,
 }: {
   item: SourceFunnelAdminItem;
   pending: boolean;
@@ -437,6 +442,7 @@ function SourceFunnelRow({
   onConfirm?: () => void;
   onRemove?: () => void;
   onLeadTypeChange?: (leadTypeKey: string | null) => void;
+  schedulingPanel?: Omit<SourceFunnelSchedulingPanelProps, "sourceFunnelId">;
 }) {
   const niche = sourceFunnelNicheLabel(item.nicheKey);
   const identity = sourceFunnelPageIdentity(item);
@@ -506,6 +512,9 @@ function SourceFunnelRow({
                 ))}
               </ul>
             </div>
+          ) : null}
+          {schedulingPanel && item.associationStatus === "confirmed" ? (
+            <SourceFunnelSchedulingPanel sourceFunnelId={item.id} {...schedulingPanel} />
           ) : null}
         </div>
         <div className="flex flex-wrap gap-1">

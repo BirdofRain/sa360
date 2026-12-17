@@ -10,7 +10,11 @@ import {
   postAdminClientSourceFunnel,
   postAdminSourceFunnelConfirm,
   postAdminSourceFunnelLeadType,
+  postAdminSourceFunnelOperatorSettingsPublish,
+  postAdminSourceFunnelOperatorSettingsRollback,
   postAdminSourceFunnelReassign,
+  putAdminSourceFunnelOperatorSettings,
+  fetchAdminSourceFunnelOperatorSettings,
 } from "@/lib/admin-api/source-funnels-server";
 import type {
   AssociateSourceFunnelResult,
@@ -74,4 +78,44 @@ export async function clearClientSourceFunnelAssociationAction(
   await requireAdminCocSession();
   await requireAdminCocAdminSession();
   return deleteAdminSourceFunnelAssociation(sourceFunnelId);
+}
+
+export async function loadClientSourceFunnelSchedulingAction(sourceFunnelId: string) {
+  await requireAdminCocSession();
+  await requireAdminCocAdminSession();
+  const res = await fetchAdminSourceFunnelOperatorSettings(sourceFunnelId);
+  if (!res.data) return { ok: false as const, error: res.error ?? "Unable to load scheduling settings." };
+  return res.data;
+}
+
+export async function saveClientSourceFunnelSchedulingAction(
+  sourceFunnelId: string,
+  input: {
+    expectedRevision: number;
+    schedulingUrl: string | null;
+    ctaEnabled: boolean;
+    ctaLabel: string | null;
+  }
+) {
+  await requireAdminCocSession();
+  await requireAdminCocAdminSession();
+  return putAdminSourceFunnelOperatorSettings(sourceFunnelId, input);
+}
+
+export async function publishClientSourceFunnelSchedulingAction(
+  sourceFunnelId: string,
+  expectedRevision: number
+) {
+  await requireAdminCocSession();
+  await requireAdminCocAdminSession();
+  return postAdminSourceFunnelOperatorSettingsPublish(sourceFunnelId, expectedRevision);
+}
+
+export async function rollbackClientSourceFunnelSchedulingAction(
+  sourceFunnelId: string,
+  expectedRevision: number
+) {
+  await requireAdminCocSession();
+  await requireAdminCocAdminSession();
+  return postAdminSourceFunnelOperatorSettingsRollback(sourceFunnelId, expectedRevision);
 }

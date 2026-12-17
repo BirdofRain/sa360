@@ -38,6 +38,7 @@ import { adminExternalWebhookConfigRoutes } from "./routes/admin-external-webhoo
 import { adminExternalWebhookNoticeDispatchRoutes } from "./routes/admin-external-webhook-notice-dispatch.js";
 import { adminGhlLeadNoticeDispatchRoutes } from "./routes/admin-ghl-lead-notice-dispatch.js";
 import { adminDeliveryDiagnosticsRoutes } from "./routes/admin-delivery-diagnostics.js";
+import { adminFunnelManagementRoutes } from "./routes/admin-funnel-management.js";
 import { adminDeliveryHealthRoutes } from "./routes/admin-delivery-health.js";
 import { externalWebhookNoticeCallbackRoutes } from "./routes/external-webhook-notice-callbacks.js";
 import { clientSmsOptInRoutes } from "./routes/client-sms-opt-in.js";
@@ -195,6 +196,8 @@ export async function buildApp() {
   // Delivery health scan. Both flags stay off, so this route does not query or send.
   await app.register(adminDeliveryHealthRoutes, { prefix: "/admin/v1" });
   await app.register(adminDeliveryDiagnosticsRoutes, { prefix: "/admin/v1" });
+  // Funnel management catalog. Exact-true flag stays off, so these routes do not read or plan.
+  await app.register(adminFunnelManagementRoutes, { prefix: "/admin/v1" });
   await app.register(externalWebhookNoticeCallbackRoutes);
   // Public GHL OAuth callback: GET /integrations/oauth/callback (alias: /integrations/ghl/oauth/callback)
   await app.register(integrationsGhlRoutes, { prefix: "/integrations" });

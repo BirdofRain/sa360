@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  assertExplicitTestDatabaseTarget,
   assertSafeTestDatabaseUrl,
   installTestDatabaseUrlLock,
   parseSafeTestDatabaseUrlIdentity,
@@ -95,6 +96,51 @@ test("root/general DATABASE_URL alone cannot authorize mutation tests", () => {
       // restored via SA360_TEST_DATABASE_URL
     }
   }
+});
+
+test("write tests fail closed when the database target is missing or ambiguous", () => {
+  const designated = "postgresql://sa360:secret@127.0.0.1:5432/sa360_test";
+  assert.deepEqual(
+    assertExplicitTestDatabaseTarget({
+      SA360_TEST_DATABASE_URL: designated,
+      DATABASE_URL: designated,
+    }),
+    { host: "127.0.0.1", port: "5432", database: "sa360_test" }
+  );
+  assert.throws(
+    () => assertExplicitTestDatabaseTarget({ SA360_TEST_DATABASE_URL: "", DATABASE_URL: designated }),
+    /DATABASE_URL is not an acceptable substitute/
+  );
+  assert.throws(
+    () =>
+      assertExplicitTestDatabaseTarget({
+        SA360_TEST_DATABASE_URL: designated,
+        DATABASE_URL: "postgresql://sa360:secret@127.0.0.1:5432/sa360",
+      }),
+    /ambiguous/
+  );
+  assert.throws(
+    () =>
+      assertExplicitTestDatabaseTarget({
+        SA360_TEST_DATABASE_URL: designated,
+        DATABASE_URL:
+          "postgresql://doadmin:secret@sa360-postgres-do-user-example.db.ondigitalocean.com:25060/sa360_test",
+      }),
+    /ambiguous/
+  );
+  const message = (() => {
+    try {
+      assertExplicitTestDatabaseTarget({
+        SA360_TEST_DATABASE_URL: designated,
+        DATABASE_URL: "postgresql://doadmin:secret@db.example.com:5432/sa360_test",
+      });
+      return "";
+    } catch (error) {
+      return error instanceof Error ? error.message : "";
+    }
+  })();
+  assert.equal(message.includes("secret"), false);
+  assert.equal(message.includes("doadmin"), false);
 });
 
 test("explicit SA360_TEST_DATABASE_URL authorizes only after validation", () => {

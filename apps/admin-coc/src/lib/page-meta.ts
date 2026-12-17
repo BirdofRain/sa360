@@ -203,6 +203,13 @@ const routes: { prefix: string; meta: PageMeta }[] = [
     },
   },
   {
+    prefix: "/marketing/funnels",
+    meta: {
+      title: "Funnel management",
+      description: "Review funnel identity, duplication rules, and what is still held.",
+    },
+  },
+  {
     prefix: "/settings",
     meta: {
       title: "Settings & Environment",

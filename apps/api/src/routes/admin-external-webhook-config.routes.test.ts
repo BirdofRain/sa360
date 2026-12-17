@@ -63,7 +63,7 @@ describe("external webhook configuration", { concurrency: 1 }, () => {
     restore("SA360_EXTERNAL_WEBHOOK_DELIVERY_ENABLED", savedEnv.flag);
   });
 
-  test("configuration source does not POST or enable the delivery flag", () => {
+  test("configuration persistence does not open sockets or enable the delivery flag", () => {
     const config = readFileSync(
       path.join(repoRoot, "apps/api/src/services/external-webhook/external-webhook-config.ts"),
       "utf8"
@@ -76,12 +76,13 @@ describe("external webhook configuration", { concurrency: 1 }, () => {
       path.join(repoRoot, "apps/admin-coc/src/lib/admin-coc-observer-access.ts"),
       "utf8"
     );
+    assert.equal(config.includes("postPinnedHttps"), false);
+    assert.equal(config.includes("https.request"), false);
     for (const source of [config, route]) {
-      assert.equal(source.includes("postPinnedHttps"), false);
-      assert.equal(source.includes("https.request"), false);
       assert.equal(/SA360_EXTERNAL_WEBHOOK_DELIVERY_ENABLED\s*=/.test(source), false);
       assert.equal(source.includes("company-sheets-delivery"), false);
     }
+    assert.match(route, /sendExternalWebhookTestPayload/);
     assert.equal(observer.includes("external-webhook"), false);
   });
 

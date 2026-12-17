@@ -80,6 +80,26 @@ test("redirects and timeouts are classified without a second request", async () 
   assert.equal(timedOut.requestLeftSa360, true);
 });
 
+test("the total deadline destroys a request even when the socket emits no timeout", async () => {
+  let destroyed = 0;
+  const result = await postPinnedHttps(
+    { ...base, timeoutMs: 5 },
+    (() => {
+      const request = fakeRequest(() => undefined);
+      return {
+        ...request,
+        destroy() {
+          destroyed += 1;
+        },
+      };
+    }) as ExternalWebhookHttpsRequest
+  );
+  assert.equal(result.timedOut, true);
+  assert.equal(result.requestLeftSa360, false);
+  assert.equal(result.httpStatus, null);
+  assert.equal(destroyed, 1);
+});
+
 function fakeRequest(onEnd: (handlers: Record<string, (...args: any[]) => void>) => void) {
   const handlers: Record<string, (...args: any[]) => void> = {};
   return {

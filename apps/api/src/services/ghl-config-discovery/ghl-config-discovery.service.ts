@@ -203,7 +203,8 @@ function parseCustomFields(json: unknown): GhlDiscoveredCustomField[] {
       if (!item || typeof item !== "object" || Array.isArray(item)) return null;
       const f = item as Record<string, unknown>;
       const id = str(f.id);
-      if (!id) return null;
+      const model = str(f.model)?.toLowerCase();
+      if (!id || (model && model !== "contact")) return null;
       return {
         id,
         name: str(f.name) ?? id,
@@ -372,7 +373,7 @@ async function fetchDiscoveryLive(
     trimmed,
     "customFields",
     GHL_CONFIG_DISCOVERY_PATHS.customFields(trimmed),
-    undefined,
+    { model: "contact" },
     fetchImpl
   );
   const customFields = "ok" in fieldsRead ? parseCustomFields(fieldsRead.json) : [];

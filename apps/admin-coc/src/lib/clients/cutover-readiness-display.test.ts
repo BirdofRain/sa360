@@ -183,3 +183,36 @@ test("destination blockers stay distinct from the legacy routing-rule blocker", 
   assert.equal(isLegacyRoutingRuleBlocker("No active routing rule maps a master source to this client."), true);
   assert.equal(isLegacyRoutingRuleBlocker("Portal is enabled but no portalLoginEmail is set."), false);
 });
+
+test("the API's applicability classification wins over the routing-rule inference", () => {
+  const zeroRules = routingReport({ activeDetail: "0 active of 0 total", masterComplete: false, masterDetail: "no master source" });
+  assert.equal(
+    legacyMasterRoutingApplicability({ ...zeroRules, legacyDelivery: { applicability: "not_applicable", reason: "r" } }),
+    "not_applicable"
+  );
+  assert.equal(
+    legacyMasterRoutingApplicability({ ...zeroRules, legacyDelivery: { applicability: "unknown", reason: "r" } }),
+    "unknown"
+  );
+  assert.equal(
+    legacyMasterRoutingApplicability({ ...zeroRules, legacyDelivery: { applicability: "applies", reason: "r" } }),
+    "legacy_master_source"
+  );
+  assert.equal(legacyRoutingApplicabilityLabel("not_applicable"), "Not applicable to this client's delivery path");
+});
+
+test("normalizeCutoverReadinessReport keeps a valid classification and drops a malformed one", () => {
+  const base = { clientAccountId: "morgan", sections: [], blockers: [], warnings: [], manualNextSteps: [] };
+  const valid = normalizeCutoverReadinessReport({
+    ...base,
+    legacyDelivery: { applicability: "not_applicable", reason: "Company Sheets" },
+    deliveryPaths: { ghlAssociation: { selected: true }, companySheets: { selected: "yes" } },
+  });
+  assert.deepEqual(valid?.legacyDelivery, { applicability: "not_applicable", reason: "Company Sheets" });
+  assert.deepEqual(valid?.deliveryPaths, { ghlAssociation: { selected: true }, companySheets: { selected: false } });
+
+  const malformed = normalizeCutoverReadinessReport({ ...base, legacyDelivery: { applicability: "maybe" }, deliveryPaths: 3 });
+  assert.equal(malformed?.legacyDelivery, undefined);
+  assert.equal(malformed?.deliveryPaths, undefined);
+  assert.equal(normalizeCutoverReadinessReport(base)?.legacyDelivery, undefined);
+});

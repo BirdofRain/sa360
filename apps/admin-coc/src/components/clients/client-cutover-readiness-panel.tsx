@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import {
   countSectionProgress,
   isGhlDestinationBlocker,
+  isGhlDestinationWarning,
   isLegacyRoutingRuleBlocker,
   LEGACY_ENVIRONMENT_ALLOWLIST_CAPTION,
   legacyMasterRoutingApplicability,
@@ -89,13 +90,12 @@ export function ClientCutoverReadinessPanel({
 }) {
   const clientHref = `/clients/${encodeURIComponent(report.clientAccountId)}`;
   const applicability = legacyMasterRoutingApplicability(report);
-  const destinationSection = report.sections.find((section) => section.key === "ghl_destination") ?? null;
   const legacySections = report.sections.filter((section) => section.key !== "ghl_destination");
-  const destinationBlockers = report.blockers.filter(isGhlDestinationBlocker);
   const routingBlockers = report.blockers.filter(isLegacyRoutingRuleBlocker);
   const otherBlockers = report.blockers.filter(
     (blocker) => !isGhlDestinationBlocker(blocker) && !isLegacyRoutingRuleBlocker(blocker)
   );
+  const warnings = report.warnings.filter((warning) => !isGhlDestinationWarning(warning));
 
   return (
     <section
@@ -106,50 +106,23 @@ export function ClientCutoverReadinessPanel({
         <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
           Legacy / master-routed cutover readiness
         </h2>
-        <Badge
-          variant="outline"
-          className={cn("w-fit", overallStatusBadgeClass(report.overallStatus))}
-        >
-          {overallStatusLabel(report.overallStatus)}
-        </Badge>
+        {applicability === "legacy_master_source" ? (
+          <Badge
+            variant="outline"
+            className={cn("w-fit", overallStatusBadgeClass(report.overallStatus))}
+          >
+            {overallStatusLabel(report.overallStatus)}
+          </Badge>
+        ) : null}
       </div>
 
       <p className="mt-1 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-        This report is the legacy master-source cutover checklist. Its routing-rule requirement applies to that
-        delivery model. It does not show that a GHL connection, workflow mapping, or Company Sheets destination is
-        misconfigured. Approvals and delivery switches are unchanged. The environment allowlist applies only to
-        legacy approve-delivery and bulk live canary. Confirmed-source-association GHL delivery and Company Sheets
-        campaign delivery are not asked to edit those lists. Cutover actions stay manual and are not performed here.
+        This is the legacy master-source cutover checklist. It does not describe GHL destination setup, which is
+        reported once in the GoHighLevel destination card. The environment allowlist applies only to legacy
+        approve-delivery and bulk live canary. Confirmed-source-association GHL delivery and Company Sheets campaign
+        delivery are not asked to edit those lists. Approvals and delivery switches are unchanged, and cutover actions
+        stay manual and are not performed here.
       </p>
-
-      {destinationSection ? (
-        <div
-          className="mt-4 rounded-lg border border-sky-200 bg-sky-50/60 p-3 dark:border-sky-900 dark:bg-sky-950/30"
-          data-testid="ghl-destination-configuration-readiness"
-        >
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-sky-950 dark:text-sky-100">
-            GHL destination configuration readiness
-          </h3>
-          <p className="mt-1 text-xs text-sky-950 dark:text-sky-100">
-            Separate from routing and from the legacy cutover status above. A missing routing rule is not a
-            destination configuration failure.
-          </p>
-          <ul className="mt-2 space-y-1">
-            {destinationSection.items.map((item) => (
-              <ItemRow key={item.key} complete={item.complete} label={item.label} detail={item.detail} />
-            ))}
-          </ul>
-          {destinationBlockers.length > 0 ? (
-            <ul className="mt-2 list-disc space-y-0.5 pl-4 text-xs text-sky-950 dark:text-sky-100">
-              {destinationBlockers.map((blocker) => (
-                <li key={blocker}>{blocker}</li>
-              ))}
-            </ul>
-          ) : (
-            <p className="mt-2 text-xs text-sky-950 dark:text-sky-100">No GHL destination configuration blockers in this report.</p>
-          )}
-        </div>
-      ) : null}
 
       <div
         className="mt-4 rounded-lg border border-slate-200 p-3 dark:border-slate-800"
@@ -165,6 +138,12 @@ export function ClientCutoverReadinessPanel({
           <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
             This client has an active routing rule with a master source. The routing-rule requirement applies to that
             delivery model. This screen does not create a routing rule.
+          </p>
+        ) : applicability === "not_applicable" ? (
+          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+            {report.legacyDelivery?.reason ??
+              "This client is on a delivery path that does not use legacy master-source routing."}{" "}
+            Checks below are informational and are not a GHL setup requirement.
           </p>
         ) : (
           <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
@@ -193,11 +172,11 @@ export function ClientCutoverReadinessPanel({
         </div>
       ) : null}
 
-      {report.warnings.length > 0 ? (
+      {warnings.length > 0 ? (
         <div className="mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 dark:border-amber-800 dark:bg-amber-950/40">
           <p className="text-xs font-semibold text-amber-900 dark:text-amber-100">Warnings</p>
           <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-amber-900 dark:text-amber-100">
-            {report.warnings.map((warning) => (
+            {warnings.map((warning) => (
               <li key={warning}>{warning}</li>
             ))}
           </ul>

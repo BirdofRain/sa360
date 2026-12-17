@@ -19,11 +19,11 @@ import {
   ClientSourceToolsLoading,
   StoredRecordsSection,
 } from "@/components/clients/client-detail-layout";
+import { LegacyDeliveryDiagnostics } from "@/components/clients/legacy-delivery-diagnostics";
 import { ClientSetupPanel } from "@/components/clients/client-setup-panel";
 import { LeadCaptureSourcesSection } from "@/components/clients/leadcapture-sources-section";
 import { ClientFolderEvidence, OnboardingDiscoveryPanel } from "@/components/clients/onboarding-discovery-panel";
 import { WarningBanner } from "@/components/dashboard/warning-banner";
-import { Badge } from "@/components/ui/badge";
 import { fetchAdminClientCampaignInventory } from "@/lib/admin-api/campaign-inventory-server";
 import { fetchOnboardingSummary } from "@/lib/admin-api/client-onboarding-v2";
 import {
@@ -46,14 +46,7 @@ import { timeClientDetailRead } from "@/lib/clients/client-detail-reads";
 import { buildOnboardingDiscovery } from "@/lib/clients/onboarding-discovery";
 import type { ClientAccountDetail, ClientSetup } from "@/lib/clients/types";
 import { formatClientAccountStatusLabel } from "@/lib/clients/client-account-status-label";
-import {
-  legacyMasterRoutingApplicability,
-  legacyRoutingApplicabilityLabel,
-  normalizeCutoverReadinessReport,
-  overallStatusBadgeClass,
-  overallStatusLabel,
-} from "@/lib/clients/cutover-readiness-display";
-import { cn } from "@/lib/utils";
+import { normalizeCutoverReadinessReport } from "@/lib/clients/cutover-readiness-display";
 
 export default async function ClientDetailPage({
   params,
@@ -249,31 +242,7 @@ async function ClientDiagnosticsRegion({
   return (
     <>
       {cutoverReport ? (
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-950">
-          <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
-            Legacy / master-routed cutover readiness
-          </span>
-          <Badge
-            variant="outline"
-            className={cn("w-fit", overallStatusBadgeClass(cutoverReport.overallStatus))}
-          >
-            {overallStatusLabel(cutoverReport.overallStatus)}
-          </Badge>
-          <span className="text-xs text-muted-foreground">
-            {cutoverReport.blockers.length} blocker(s), {cutoverReport.warnings.length} warning(s)
-          </span>
-          <span className="w-full text-xs text-muted-foreground">
-            This status is the legacy master-source report. Routing-rule applicability:{" "}
-            {legacyRoutingApplicabilityLabel(legacyMasterRoutingApplicability(cutoverReport))}. GHL destination
-            readiness is on the destination configuration page.
-          </span>
-          <Link
-            href={`/clients/${encodeURIComponent(clientAccountId)}/delivery-config`}
-            className="ml-auto text-xs text-sky-700 hover:underline"
-          >
-            View full readiness →
-          </Link>
-        </div>
+        <LegacyDeliveryDiagnostics report={cutoverReport} variant="summary" />
       ) : readiness.error ? (
         <WarningBanner tone="warn" title="Cutover readiness could not be loaded">
           {readiness.error} This is not a finding that the client is unconfigured.

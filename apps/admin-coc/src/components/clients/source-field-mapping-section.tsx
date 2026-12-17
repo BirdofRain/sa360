@@ -3,7 +3,6 @@
 import { useState, useTransition } from "react";
 import { saveClientGhlConfigAction } from "@/app/actions/ghl-config";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import {
   Table,
   TableBody,
@@ -12,7 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { CANONICAL_SURVEY_ATTRIBUTES } from "@/lib/clients/onboarding/ghl-field-coverage";
+import { CANONICAL_SURVEY_ATTRIBUTES, resolveSavedFieldIds } from "@/lib/clients/onboarding/ghl-field-coverage";
 import {
   VET_REVIEW_KEYS,
   duplicateTargets,
@@ -81,12 +80,16 @@ export function SourceFieldMappingSection({
     entries: savedMappingEntries(map),
     fields: discoveredCustomFields,
   });
-  const fieldOptions = discoveredCustomFields
-    .map((f) => ({
-      key: f.fieldKey ?? f.key ?? f.id,
-      label: f.name,
-    }))
-    .filter((f) => f.key);
+  const fieldOptions = discoveredCustomFields.map((field) => ({
+    key: field.id,
+    label: field.name,
+  }));
+  const resolvedIds = resolveSavedFieldIds(
+    Object.fromEntries(Object.entries(map).map(([key, entry]) => [key, entry.ghlFieldKey])),
+    discoveredCustomFields
+  );
+  const fieldIds = new Set(fieldOptions.map((field) => field.key));
+  const canonicalAttributes = [...new Set([...CANONICAL_ATTRIBUTES, ...Object.keys(map)])];
 
   function updateRow(canonical: string, patch: Partial<MappingEntry>) {
     setMap((prev) => ({
@@ -125,19 +128,9 @@ export function SourceFieldMappingSection({
 
   return (
     <div className="space-y-3 rounded-lg border p-4">
-      <div>
-        <h3 className="font-medium">Source survey field mapping</h3>
-        <p className="text-xs text-muted-foreground">
-          Map canonical intake attributes to discovered GHL contact fields. No redeploy required.
-          applied_for_other_insurance has no invented destination id. date_of_birth here is the custom field, not native dateOfBirth.
-        </p>
-      </div>
       <div className="space-y-1 text-xs" data-testid="source-mapping-review">
-        {review.map((row) => (
-          <p key={row.key}>
-            {row.key}: {row.fieldName ? `${row.fieldName} · ` : ""}
-            {row.savedId ?? "missing"} · {row.status}
-          </p>
+        {review.filter((row) => row.savedId && !fieldIds.has(resolvedIds[row.key] ?? "")).map((row) => (
+          <p key={row.key}>{row.key.replaceAll("_", " ")} needs a new destination field.</p>
         ))}
         {duplicates.map((duplicate) => (
           <p key={duplicate.fieldId}>
@@ -154,36 +147,29 @@ export function SourceFieldMappingSection({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {CANONICAL_ATTRIBUTES.map((canonical) => {
+          {canonicalAttributes.map((canonical) => {
             const row = map[canonical] ?? { ghlFieldKey: "", requirement: "optional" as const };
+            const target = resolvedIds[canonical] ?? "";
             return (
               <TableRow key={canonical}>
                 <TableCell className="font-mono text-xs">{canonical}</TableCell>
                 <TableCell>
-                  {fieldOptions.length > 0 ? (
-                    <select
-                      className="h-8 w-full rounded-md border bg-background px-2 text-xs"
-                      value={row.ghlFieldKey}
-                      onChange={(e) => updateRow(canonical, { ghlFieldKey: e.target.value })}
-                    >
-                      <option value="">— unmapped —</option>
-                      {fieldOptions.map((f) => (
-                        <option key={f.key} value={f.key}>
-                          {f.label} ({f.key})
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <Input
-                      className="h-8 text-xs"
-                      value={row.ghlFieldKey}
-                      onChange={(e) => updateRow(canonical, { ghlFieldKey: e.target.value })}
-                      placeholder="contact.field_key"
-                    />
-                  )}
+                  <select
+                    aria-label={`Destination field for ${canonical.replaceAll("_", " ")}`}
+                    className="h-8 w-full rounded-md border bg-background px-2 text-xs"
+                    value={target}
+                    onChange={(e) => updateRow(canonical, { ghlFieldKey: e.target.value })}
+                  >
+                    <option value="">Unmapped</option>
+                    {target && !fieldIds.has(target) ? <option value={target}>Saved field unavailable</option> : null}
+                    {fieldOptions.map((field) => (
+                      <option key={field.key} value={field.key}>{field.label}</option>
+                    ))}
+                  </select>
                 </TableCell>
                 <TableCell>
                   <select
+                    aria-label={`Requirement for ${canonical.replaceAll("_", " ")}`}
                     className="h-8 w-full rounded-md border bg-background px-2 text-xs"
                     value={row.requirement}
                     onChange={(e) =>

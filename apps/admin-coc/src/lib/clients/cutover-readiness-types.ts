@@ -26,6 +26,18 @@ export type ClientCutoverOverallStatus =
   | "ready_for_live_review"
   | "blocked";
 
+export type LegacyDeliveryApplicabilityValue = "applies" | "not_applicable" | "unknown";
+
+export type ClientCutoverLegacyDelivery = {
+  applicability: LegacyDeliveryApplicabilityValue;
+  reason: string;
+};
+
+export type ClientCutoverDeliveryPaths = {
+  ghlAssociation: { selected: boolean };
+  companySheets: { selected: boolean };
+};
+
 export type ClientCutoverReadinessReport = {
   clientAccountId: string;
   clientDisplayName: string;
@@ -36,6 +48,9 @@ export type ClientCutoverReadinessReport = {
   blockers: string[];
   warnings: string[];
   manualNextSteps: string[];
+  /** Absent on payloads from an API that predates the field. */
+  legacyDelivery?: ClientCutoverLegacyDelivery;
+  deliveryPaths?: ClientCutoverDeliveryPaths;
 };
 
 export type ClientCutoverReadinessResponse = {

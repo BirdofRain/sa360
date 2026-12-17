@@ -19,6 +19,7 @@ import {
   findClientAccountById,
   upsertClientGhlDestination,
 } from "../../repositories/client-account.repository.js";
+import { autoMapConnectedGhlDestination } from "../ghl-config-discovery/client-ghl-config.service.js";
 import { ghlStatusFromConnection } from "../ghl-config-discovery/client-ghl-destination-upsert.js";
 import {
   buildGhlOAuthAuthorizeUrl,
@@ -271,6 +272,10 @@ export async function handleGhlOAuthCallback(
       });
     }
 
+    if (ctx.clientAccountId && !deps.persistTokens) {
+      await autoMapConnectedGhlDestination(ctx.clientAccountId, locationId, fetchImpl);
+    }
+
     const redirectTarget = buildCocOAuthSuccessRedirect(
       ctx.successOutcome,
       locationId,
@@ -422,6 +427,12 @@ export async function linkGhlConnectionToClient(id: string, clientAccountId: str
     clientCutoverApproved: client.ghlDestination?.clientCutoverApproved ?? false,
     internalApprovalStatus: client.ghlDestination?.internalApprovalStatus ?? "not_reviewed",
   });
+  if (
+    updated.connectionStatus === "connected" &&
+    (!client.ghlDestination || client.ghlDestination.destinationSubaccountIdGhl === row.locationId)
+  ) {
+    await autoMapConnectedGhlDestination(client.clientAccountId, row.locationId);
+  }
   return { connection: presentGhlLocationConnection(updated) };
 }
 

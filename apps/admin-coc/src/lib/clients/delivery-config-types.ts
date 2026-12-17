@@ -10,6 +10,8 @@ export type ClientDeliveryConfigSummary = {
   connection: GhlLocationConnectionItem | null;
   ghlDestination: ClientGhlDestination | null;
   destinationReadiness: DeliveryReadinessAssessment | null;
+  /** Persisted authorization to deliver live. Absent on payloads from an older API. */
+  liveAuthorized?: boolean;
   locationMismatch: boolean;
   issueCodes: string[];
   discoverySummary: Record<string, unknown> | null;

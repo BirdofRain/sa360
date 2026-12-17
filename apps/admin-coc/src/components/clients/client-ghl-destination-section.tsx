@@ -16,10 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { buildClientDeliveryConfigHref } from "@/lib/clients/delivery-config-query";
 import type { ClientAccountDetail } from "@/lib/clients/types";
-import {
-  readinessStatusBadgeClass,
-  readinessStatusLabel,
-} from "@/lib/delivery-readiness/delivery-readiness-display";
+import { destinationConfigurationComplete } from "@/lib/clients/ghl-destination-status";
 import { cn } from "@/lib/utils";
 
 export function ClientGhlDestinationSection({
@@ -115,14 +112,19 @@ export function ClientGhlDestinationSection({
               <dd>{dest?.ghlConnectionStatus ?? "—"}</dd>
             </div>
             <div>
-              <dt className="text-xs text-muted-foreground">Destination readiness</dt>
+              <dt className="text-xs text-muted-foreground">Destination configuration</dt>
               <dd>
                 {readiness ? (
                   <Badge
                     variant="outline"
-                    className={cn("w-fit", readinessStatusBadgeClass(readiness.readinessStatus))}
+                    className={cn(
+                      "w-fit",
+                      destinationConfigurationComplete(readiness)
+                        ? "border-emerald-600/35 bg-emerald-50 text-emerald-900"
+                        : "border-amber-600/35 bg-amber-50 text-amber-950"
+                    )}
                   >
-                    {readinessStatusLabel(readiness.readinessStatus)}
+                    {destinationConfigurationComplete(readiness) ? "Configured" : "Needs attention"}
                   </Badge>
                 ) : (
                   "—"
